@@ -3,7 +3,7 @@ name: Release
 on:
   push:
     branches: [main]
-    paths: ['**.go', '**.html', go.mod, go.sum]
+    paths: ['**.go', '**.html', go.mod, go.sum, '!**_test.go']
 
 permissions:
   contents: read

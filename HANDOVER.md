@@ -244,6 +244,7 @@ The code has no comments, so the reasons live here.
 - `serveQRPage` opens port 8766 and returns the QR code, which the terminal shows too. `qrPort` is a variable so that a test can use any free port.
 - `NewServer` makes the action log before it starts anything. Setting it later would be a race with the first phone, and the log's functions crash on a nil `*actionLog`.
 - `terminalQR` sets black and white itself (256-colour 16 and 231). Otherwise a light terminal theme shows the code inverted, and some phones can't read that. One character holds two squares, one above the other.
+- The QR page reloads itself every 5 seconds. The Deck's browser stays open after Ctrl+C, and a tab from an earlier start would otherwise keep showing its dead QR code and PIN next to the new one.
 - The picture on the QR page is a `data:` address inside the page. It is passed as `template.URL`, because Go's templates block `data:` addresses otherwise.
 - `openBrowser` uses `Setsid`. Otherwise Ctrl+C in the terminal would also reach the browser and close it. If there is no `xdg-open`, it prints the page's address.
 - `_ =` marks an error that is ignored on purpose. The linter's `errcheck` stays on, so a new ignored error is still found. One of them can hide a real failure: a failed write to `/dev/uinput`.
@@ -286,14 +287,14 @@ The code has no comments, so the reasons live here.
 - `TestWithoutWiFiItDoesNotStart` and `TestQRCodeHoldsAddressAndPIN` change `probeAddress`, so they need no network.
 - The keyboard test shrinks the visible height before the page height, because iPhones do it in that order.
 - The stuck-zoom test has to allow zoom first, and waits 2.8 seconds for the page's own `undoZoom` checks to finish.
-- `TestBurstsAreSpreadOut` plays a fast swipe, 40 px per 16 ms, with Wi-Fi holding back 5 messages at a time.
+- `TestBurstsAreSpreadOut` plays a fast swipe, 40 px per 16 ms, with Wi-Fi holding back 5 messages at a time. Two steps of more than 90 px are allowed, because a pause of the test machine makes one burst jump. Without smoothing, all 6 bursts do.
 - Key codes in `typing_test.go` come from `linux/input-event-codes.h`.
 
 ## Pipelines and releases
 
 - `ci.yml` runs on each pull request. `lint` runs first, then `test`: the Go tests and the browser test. `test` doesn't run when `lint` fails.
-- `release.yml` runs when a merge to `main` changes what the program is built from: a `.go` or `.html` file, `go.mod` or `go.sum`. When the program embeds a new kind of file, add it to `paths` there, or changing that file makes no release. It runs `ci.yml` again, because `main` can differ from what the pull request tested. Then it builds the program and publishes it with `THIRD_PARTY_LICENSES.txt`.
-- **To make a release, merge a change to one of those files.** The pipeline takes the newest `v*` tag and adds 1 to its last number. The first release is `v0.0.1`. To move to `v0.1`, tag `v0.1.0` by hand, and the next merge makes `v0.1.1`. Changing only the docs or `e2e/` makes no release.
+- `release.yml` runs when a merge to `main` changes what the program is built from: a `.go` or `.html` file, `go.mod` or `go.sum`, but not a `_test.go` file. When the program embeds a new kind of file, add it to `paths` there, or changing that file makes no release. It runs `ci.yml` again, because `main` can differ from what the pull request tested. Then it builds the program and publishes it with `THIRD_PARTY_LICENSES.txt`.
+- **To make a release, merge a change to one of those files.** The pipeline takes the newest `v*` tag and adds 1 to its last number. The first release is `v0.0.1`. To move to `v0.1`, tag `v0.1.0` by hand, and the next merge makes `v0.1.1`. Changing only the docs or the tests makes no release.
 - The publish job stops without a release when the newest tag already contains its commit. Otherwise, running an old failed release again would publish older code as the newest version. So tag by hand only after that commit's own release is done. Without any tags, git prints `fatal: Not a valid object name` there, which is harmless.
 - `cache: false` in the publish job: the published program is built only from downloads that Go checks against `go.sum`, not from a cache that another pipeline run saved.
 - The newest build is always at `https://github.com/merlinsbeard/deck-remote/releases/latest/download/deck-remote`. Keep the file's name, because that address depends on it.

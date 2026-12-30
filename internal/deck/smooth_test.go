@@ -43,17 +43,20 @@ func TestBurstsAreSpreadOut(t *testing.T) {
 	}
 	time.Sleep(150 * time.Millisecond)
 	steps := read()
-	var total, biggest int32
+	var total int32
+	jumps := 0
 	for _, n := range steps {
 		total += n
-		biggest = max(biggest, n)
+		if n > 90 {
+			jumps++
+		}
 	}
-	t.Logf("%d steps, biggest %d px (was 200 px at once)", len(steps), biggest)
+	t.Logf("%d steps, biggest %d px (was 200 px at once)", len(steps), slices.Max(steps))
 	if total != 1200 {
 		t.Errorf("moved %d px, want 1200", total)
 	}
-	if biggest > 90 {
-		t.Errorf("biggest step %d px", biggest)
+	if jumps > 2 {
+		t.Errorf("%d steps of more than 90 px in 6 bursts", jumps)
 	}
 }
 

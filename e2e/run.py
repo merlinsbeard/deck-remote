@@ -406,6 +406,8 @@ try:
             touch("touchMove", left, (200 + i * 10, 250))
             page.wait_for_timeout(16)
         page.wait_for_timeout(100)
+        old_tab = browser.new_page()
+        old_tab.goto(QR_URL)
         code = ctrl_c(server)
         time.sleep(0.3)
         got = events(output()[before:])
@@ -420,6 +422,10 @@ try:
         touch("touchEnd")
 
         check("Ctrl+C disconnects the phone", not page.evaluate("document.body.classList.contains('online')"))
+        with contextlib.suppress(PlaywrightTimeout):
+            old_tab.wait_for_selector("#pin", state="detached", timeout=10000)
+        check("a QR page left open stops showing the old PIN", pin not in old_tab.content())
+        old_tab.close()
 
         server = start("--dry-run")
         if server.poll() is None and shown_pin() == pin:
@@ -447,6 +453,8 @@ try:
          "-H", "Sec-WebSocket-Key: eA==", URL + "ws"], capture_output=True, text=True).stdout
     check("other websites can't connect", " 403 " in reply.split("\n")[0], reply)
     check("nothing is written to the home folder", not list(HOME.rglob("*")), list(HOME.rglob("*")))
+    server.terminate()
+    check("kill stops it like Ctrl+C, with exit code 0", server.wait(5) == 0, server.returncode)
 finally:
     for process in started:
         process.kill()
