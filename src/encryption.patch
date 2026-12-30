@@ -1,35 +1,108 @@
+diff --git a/actions_test.go b/actions_test.go
+index ec5ea3b..899ac63 100644
+--- a/actions_test.go
++++ b/actions_test.go
+@@ -6,6 +6,7 @@ import (
+ 	"fmt"
+ 	"io"
+ 	"net"
++	"net/http"
+ 	"net/http/httptest"
+ 	"regexp"
+ 	"slices"
+@@ -59,7 +60,7 @@ func TestActionsAreLoggedOncePerBurst(t *testing.T) {
+ func TestTypedTextIsCountedNotShown(t *testing.T) {
+ 	r, w := io.Pipe()
+ 	defer time.AfterFunc(10*time.Second, func() { _ = w.Close() }).Stop()
+-	web := httptest.NewServer(serverWithoutWorkers(w).routes())
++	web := httptest.NewServer(http.HandlerFunc(serverWithoutWorkers(w).websocket))
+ 	defer web.Close()
+ 	host := web.Listener.Addr().String()
+ 	conn, err := net.Dial("tcp", host)
+@@ -67,7 +68,7 @@ func TestTypedTextIsCountedNotShown(t *testing.T) {
+ 		t.Fatal(err)
+ 	}
+ 	defer func() { _ = conn.Close() }()
+-	_, _ = fmt.Fprintf(conn, "GET /ws HTTP/1.1\r\nHost: %s\r\nOrigin: http://%[1]s\r\n"+
++	_, _ = fmt.Fprintf(conn, "GET /ws HTTP/1.1\r\nHost: %s\r\nOrigin: https://%[1]s\r\n"+
+ 		"Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: key\r\n\r\n", host)
+ 	for _, message := range []string{"a 123456", "t h", "t e", "t l", "t l", "t o", "c l",
+ 		"t \n", "c l", "t dropped, the queue holds 6", "c r"} {
+@@ -94,7 +95,7 @@ func TestTabAndBackspaceButtonsCountAsTyping(t *testing.T) {
+ 
+ func TestNoActionLogForTheService(t *testing.T) {
+ 	in, read := capture(t)
+-	s := newServer(in, "123456")
++	s := newServer(in, "123456", nil)
+ 	if s.actions != nil {
+ 		t.Error("the service has an action log")
+ 	}
 diff --git a/e2e/run.py b/e2e/run.py
-index 133119e..bdb1be0 100644
+index e4341ed..43c6e93 100644
 --- a/e2e/run.py
 +++ b/e2e/run.py
-@@ -1,6 +1,8 @@
+@@ -1,10 +1,12 @@
  #!/usr/bin/env python3
+ import contextlib
 +import hashlib
  import os
  import re
+ import shutil
+ import signal
+ import socket
 +import ssl
  import subprocess
  import tempfile
  import time
-@@ -10,7 +12,7 @@ from playwright.sync_api import sync_playwright
+@@ -14,7 +16,8 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeout, sync_playwrig
  
  HERE = Path(__file__).resolve().parent
  TMP = Path(tempfile.mkdtemp(prefix="deck-remote-"))
 -URL = "http://127.0.0.1:8765/"
 +URL = "https://127.0.0.1:8765/"
++PLAIN_URL = URL.replace("https", "http")
+ QR_URL = "http://localhost:8766"
+ QR_START = "\x1b[38;5;16;48;5;231m"
  env = dict(os.environ, HOME=str(TMP), E2E_DIR=str(TMP), PATH=f"{HERE / 'bin'}:{os.environ['PATH']}")
- log = open(TMP / "log", "w")
- server = subprocess.Popen([HERE.parent / "deck-remote", "run", "--dry-run"], env=env, stdout=log, stderr=log)
-@@ -54,7 +56,7 @@ try:
+@@ -100,11 +103,12 @@ def typed(got):
+ server = start("--dry-run")
+ try:
+     pin = re.search(r"PIN:\s+(\d{6})", output())[1]
+-    address = re.search(r"open:\s+(http://([\d.]+):8765)", output())
++    address = re.search(r"open:\s+(https://([\d.]+):8765)", output())
+     wrong = "000000" if pin != "000000" else "111111"
      with sync_playwright() as p:
          browser = p.chromium.launch()
-         context = browser.new_context(viewport={"width": 390, "height": 760}, has_touch=True,
--                                      is_mobile=True, device_scale_factor=2)
-+                                      is_mobile=True, device_scale_factor=2, ignore_https_errors=True)
-         page = context.new_page()
+-        phone = dict(viewport={"width": 390, "height": 760}, has_touch=True, is_mobile=True, device_scale_factor=2)
++        phone = dict(viewport={"width": 390, "height": 760}, has_touch=True, is_mobile=True, device_scale_factor=2,
++                     ignore_https_errors=True)
          errors = []
-         page.on("pageerror", lambda e: errors.append(str(e)))
-@@ -65,6 +67,10 @@ try:
+ 
+         def signed_in_without_a_trace(tab):
+@@ -137,8 +141,22 @@ try:
+         asked = tab.is_visible("#login")
+         tab.goto(URL + "#" + pin)
+         check("scanning works in a tab that already asks for the PIN", asked and signed_in_without_a_trace(tab))
++        tab.evaluate("localStorage.clear()")
++        tab.goto("about:blank")
++        tab.goto(PLAIN_URL + "#" + pin)
++        check("a plain HTTP address keeps the PIN through the redirect", signed_in_without_a_trace(tab))
+         scans.close()
+ 
++        iphone = browser.new_context(**phone, user_agent="iPhone")
++        iphone.add_init_script("const Real = WebSocket; WebSocket = function () { return new Real('wss://127.0.0.1:9'); }")
++        tab = iphone.new_page()
++        tab.goto(URL + "#" + pin)
++        tab.wait_for_timeout(1000)
++        check("scanning on an iPhone without the certificate shows the steps", tab.is_visible("#login")
++              and tab.is_visible("#help ol") and "certificate first" in tab.inner_text("#loginmsg"))
++        tab.screenshot(path=TMP / "scanned-untrusted.png")
++        iphone.close()
++
+         fits = "document.documentElement.scrollWidth <= innerWidth"
+         for width, height in ((1280, 800), (390, 760)):
+             for scheme in ("dark", "light"):
+@@ -174,6 +192,10 @@ try:
              page.wait_for_timeout(300)
  
          page.goto(URL)
@@ -40,7 +113,7 @@ index 133119e..bdb1be0 100644
          login(wrong)
          check("wrong PIN is refused", "didn't match" in page.inner_text("#loginmsg"))
          login(pin)
-@@ -267,9 +273,27 @@ try:
+@@ -425,9 +447,25 @@ try:
          check("no page errors", not errors, errors)
          browser.close()
  
@@ -57,22 +130,20 @@ index 133119e..bdb1be0 100644
 +    check("untrusted until the certificate is installed", curl(URL).returncode == 60)
 +    check("trusted once it is installed", b"<title>Deck Remote" in curl("--cacert", str(root), URL).stdout)
 +    shown = re.search(r"((?:[0-9A-F]{2}:){31}[0-9A-F]{2})", output())[1]
-+    env_ip = re.search(r"https://([\d.]+):8765", output())[1]
-+    other = subprocess.run(["curl", "-sk", "--noproxy", env_ip, f"https://{env_ip}:8765/deck-remote.crt"],
++    other = subprocess.run(["curl", "-sk", "--noproxy", address[2], address[1] + "/deck-remote.crt"],
 +                           capture_output=True).stdout
 +    check("printed fingerprint matches the download", hashlib.sha256(other).hexdigest().upper() == shown.replace(":", ""))
-+    plain = URL.replace("https", "http")
-+    reply = curl("-i", plain).stdout.decode()
++    reply = curl("-i", PLAIN_URL).stdout.decode()
 +    check("plain HTTP is only redirected", " 307 " in reply.split("\n")[0] and "Location: " + URL in reply
 +          and "<title>" not in reply, reply)
-+    reply = curl("-i", *upgrade, "-H", "Origin: http://127.0.0.1:8765", plain + "ws").stdout.decode()
++    reply = curl("-i", *upgrade, "-H", "Origin: http://127.0.0.1:8765", PLAIN_URL + "ws").stdout.decode()
 +    check("no live connection without encryption", " 307 " in reply.split("\n")[0], reply)
 +    reply = curl("-ik", *upgrade, "-H", "Origin: https://other.example", URL + "ws").stdout.decode()
      check("other websites can't connect", " 403 " in reply.split("\n")[0], reply)
  finally:
-     server.terminate()
+     for process in started:
 diff --git a/main.go b/main.go
-index db6c75b..93c3679 100644
+index 2056072..45f5fe1 100644
 --- a/main.go
 +++ b/main.go
 @@ -4,6 +4,8 @@ import (
@@ -84,7 +155,7 @@ index db6c75b..93c3679 100644
  	"math/big"
  	"net"
  	"net/http"
-@@ -44,6 +46,7 @@ var (
+@@ -52,6 +54,7 @@ var (
  	home, _  = os.UserHomeDir()
  	appPath  = filepath.Join(home, ".local/share/deck-remote/deck-remote")
  	pinPath  = filepath.Join(home, ".config/deck-remote/pin")
@@ -92,30 +163,64 @@ index db6c75b..93c3679 100644
  	unitPath = filepath.Join(home, ".config/systemd/user/deck-remote.service")
  )
  
-@@ -99,10 +102,11 @@ func run() error {
- 		return err
- 	}
- 	defer in.close()
--	s := newServer(in, pin)
--	web := &http.Server{Handler: s.routes(), ReadHeaderTimeout: 10 * time.Second}
-+	s := newServer(in, pin, certs)
-+	web := &http.Server{Handler: s.routes(), ReadHeaderTimeout: 10 * time.Second,
-+		ConnContext: keepConn, ErrorLog: log.New(io.Discard, "", 0)}
- 	failed := make(chan error, 1)
--	go func() { failed <- web.Serve(listener) }()
-+	go func() { failed <- web.Serve(sniffListener{listener, certs.config()}) }()
- 	if err := printInfo(); err != nil {
- 		return err
- 	}
-@@ -138,13 +142,24 @@ func printInfo() error {
+@@ -135,12 +138,12 @@ func run(session bool) error {
  	if err != nil {
  		return err
  	}
-+	var ip net.IP
- 	if conn, err := net.Dial("udp4", "192.0.2.1:9"); err == nil {
--		fmt.Printf("\n  On your phone, open:  http://%s:%s\n", conn.LocalAddr().(*net.UDPAddr).IP, port)
-+		ip = conn.LocalAddr().(*net.UDPAddr).IP
- 		_ = conn.Close()
+-	s := newServer(in, pin)
++	s := newServer(in, pin, certs)
+ 	if session {
+ 		s.actions = &actionLog{out: os.Stdout}
+ 		fmt.Print("\n", terminalQR(code))
+ 	}
+-	go func() { failed <- serve(listener, s.routes()) }()
++	go func() { failed <- serve(sniffListener{listener, certs.config()}, s.routes()) }()
+ 	if err := printInfo(); err != nil {
+ 		return err
+ 	}
+@@ -157,7 +160,8 @@ func run(session bool) error {
+ }
+ 
+ func serve(listener net.Listener, handler http.Handler) error {
+-	web := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
++	web := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second,
++		ConnContext: keepConn, ErrorLog: log.New(io.Discard, "", 0)}
+ 	return web.Serve(listener)
+ }
+ 
+@@ -178,13 +182,21 @@ func loadPIN() (string, error) {
+ 	return pin, os.WriteFile(pinPath, []byte(pin+"\n"), 0o600)
+ }
+ 
+-func remoteURL() (string, error) {
++func wifiIP() (net.IP, error) {
+ 	conn, err := net.Dial("udp4", "192.0.2.1:9")
+ 	if err != nil {
+-		return "", errors.New("the Deck isn't on Wi-Fi yet. Connect it, then try again")
++		return nil, errors.New("the Deck isn't on Wi-Fi yet. Connect it, then try again")
+ 	}
+ 	defer func() { _ = conn.Close() }()
+-	return fmt.Sprintf("http://%s:%s", conn.LocalAddr().(*net.UDPAddr).IP, port), nil
++	return conn.LocalAddr().(*net.UDPAddr).IP, nil
++}
++
++func remoteURL() (string, error) {
++	ip, err := wifiIP()
++	if err != nil {
++		return "", err
++	}
++	return fmt.Sprintf("https://%s:%s", ip, port), nil
+ }
+ 
+ func printInfo() error {
+@@ -192,12 +204,22 @@ func printInfo() error {
+ 	if err != nil {
+ 		return err
+ 	}
+-	if url, err := remoteURL(); err == nil {
+-		fmt.Printf("\n  On your phone, open:  %s\n", url)
++	ip, err := wifiIP()
++	if err == nil {
 +		fmt.Printf("\n  On your phone, open:  https://%s:%s\n", ip, port)
  	} else {
  		fmt.Println("\n  The Deck isn't on Wi-Fi yet. Connect it, then run: ./deck-remote info")
@@ -133,7 +238,7 @@ index db6c75b..93c3679 100644
  	return nil
  }
  
-@@ -211,7 +226,8 @@ func uninstall() error {
+@@ -264,7 +286,8 @@ func uninstall() error {
  		}
  	}
  	_ = systemctl("daemon-reload")
@@ -144,10 +249,10 @@ index db6c75b..93c3679 100644
  	return nil
  }
 diff --git a/page.html b/page.html
-index f1d79c1..a63a6b7 100644
+index dd8b553..fb35c8b 100644
 --- a/page.html
 +++ b/page.html
-@@ -97,8 +97,8 @@ svg { width: 30px; height: 30px; fill: currentColor; display: block; margin: aut
+@@ -97,9 +97,10 @@ svg { width: 30px; height: 30px; fill: currentColor; display: block; margin: aut
  .muted #level { background: rgba(163,182,200,.16); }
  
  #login {
@@ -156,9 +261,11 @@ index f1d79c1..a63a6b7 100644
 +  height: 100dvh; display: flex; flex-direction: column; justify-content: safe center; gap: 14px;
 +  max-width: 340px; margin: auto; padding: 24px; overflow-y: auto; touch-action: pan-y;
  }
++#login > * { flex-shrink: 0; }
  #login h1 { font-size: 26px; font-weight: 650; line-height: 1.2; }
  #login p { color: var(--dim); min-height: 1.3em; }
-@@ -107,6 +107,12 @@ svg { width: 30px; height: 30px; fill: currentColor; display: block; margin: aut
+ #login input {
+@@ -107,6 +108,12 @@ svg { width: 30px; height: 30px; fill: currentColor; display: block; margin: aut
    color: var(--ink); font: 600 30px system-ui, sans-serif; letter-spacing: .28em;
    text-align: center; font-variant-numeric: tabular-nums; user-select: text; -webkit-user-select: text;
  }
@@ -171,7 +278,7 @@ index f1d79c1..a63a6b7 100644
  #login button { height: 58px; border-radius: 29px; background: var(--lamp); color: #22190a; font-weight: 650; }
  
  @media (orientation: landscape) and (max-height: 560px) {
-@@ -126,6 +132,24 @@ svg { width: 30px; height: 30px; fill: currentColor; display: block; margin: aut
+@@ -126,6 +133,24 @@ svg { width: 30px; height: 30px; fill: currentColor; display: block; margin: aut
    <input id="pin" inputmode="numeric" autocomplete="off" maxlength="6" pattern="[0-9]{6}" required aria-label="PIN">
    <button>Connect</button>
    <p id="loginmsg" role="status"></p>
@@ -184,19 +291,19 @@ index f1d79c1..a63a6b7 100644
 +      <li>Open this page in Safari, download the certificate and tap Allow.</li>
 +      <li>In Settings, tap Profile Downloaded, then Install.</li>
 +      <li>Go to General, About, Certificate Trust Settings and turn on Deck Remote.</li>
-+      <li>Close this page and open it again.</li>
++      <li>Close this page, then scan the QR code again, or open the address and enter the PIN.</li>
 +    </ol>
 +    <h2>Android, optional</h2>
 +    <ol>
 +      <li>Download the certificate.</li>
 +      <li>In Settings, search for "CA certificate", choose it, tap Install anyway and pick the file.</li>
-+      <li>Close this page and open it again.</li>
++      <li>Close this page, then scan the QR code again, or open the address and enter the PIN.</li>
 +    </ol>
 +  </details>
  </form>
  
  <main id="remote" hidden>
-@@ -201,8 +225,9 @@ function setOnline(on) {
+@@ -201,8 +226,9 @@ function setOnline(on) {
  function connect() {
    clearTimeout(retry);
    if (!pin || (socket && socket.readyState < 2)) return;
@@ -208,21 +315,20 @@ index f1d79c1..a63a6b7 100644
    ws.onmessage = ({ data }) => {
      const [kind, a, b] = data.split(" ");
      if (kind === "ok") { store.set("pin", pin); show(false); setOnline(true); }
-@@ -219,7 +244,12 @@ function connect() {
+@@ -219,7 +245,11 @@ function connect() {
      if (ws !== socket) return;
      socket = null; setOnline(false);
      if (pin) {
 -      if (!$("login").hidden) $("loginmsg").textContent = "Can't reach your Deck. Trying again.";
-+      if (!$("login").hidden) {
-+        const apple = /iPhone|iPad|Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 0;
-+        if (apple && !opened) $("help").open = true;
-+        $("loginmsg").textContent = apple && !opened ? "Your iPhone needs the Deck's certificate first. Follow the steps below."
-+          : "Can't reach your Deck. Trying again.";
-+      }
++      const apple = /iPhone|iPad|Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 0;
++      if (apple && !opened && !store.get("pin")) {
++        show(true, "Your iPhone needs the Deck's certificate first. Follow the steps below.");
++        $("help").open = true;
++      } else if (!$("login").hidden) $("loginmsg").textContent = "Can't reach your Deck. Trying again.";
        retry = setTimeout(connect, 1200);
      }
    };
-@@ -279,7 +309,7 @@ $("speedbtn").onclick = () => panel($("speed").hidden ? "speed" : "");
+@@ -290,7 +320,7 @@ $("speedbtn").onclick = () => panel($("speed").hidden ? "speed" : "");
  field.addEventListener("blur", () => setTimeout(() => {
    if (!$("typing").hidden && !document.hidden && document.activeElement !== field) panel("");
  }, 250));
@@ -232,10 +338,10 @@ index f1d79c1..a63a6b7 100644
    const fit = () => {
      if (visualViewport.scale > 1.01) return;
 diff --git a/server.go b/server.go
-index 7f30af7..4dab0d1 100644
+index 804d965..1dd79bf 100644
 --- a/server.go
 +++ b/server.go
-@@ -26,6 +26,7 @@ const (
+@@ -27,6 +27,7 @@ const (
  
  type server struct {
  	in      *smoother
@@ -243,7 +349,7 @@ index 7f30af7..4dab0d1 100644
  	media   *media
  	pin     string
  	jobs    chan [2]string
-@@ -37,8 +38,8 @@ type server struct {
+@@ -39,8 +40,8 @@ type server struct {
  	lockedUntil time.Time
  }
  
@@ -254,7 +360,7 @@ index 7f30af7..4dab0d1 100644
  		jobs: make(chan [2]string, 20), text: make(chan string, 200), clients: map[*client]bool{}}
  	go s.work()
  	go func() {
-@@ -59,7 +60,17 @@ func (s *server) routes() http.Handler {
+@@ -61,7 +62,17 @@ func (s *server) routes() http.Handler {
  		_, _ = w.Write(page)
  	})
  	mux.HandleFunc("GET /ws", s.websocket)
@@ -267,13 +373,13 @@ index 7f30af7..4dab0d1 100644
 +			return
 +		}
 +		w.Header().Set("Content-Type", "application/x-x509-ca-cert")
-+		w.Write(cert.Certificate[1])
++		_, _ = w.Write(cert.Certificate[1])
 +	})
 +	return httpsOnly(mux)
  }
  
  type client struct {
-@@ -111,7 +122,7 @@ func (c *client) receive() (string, error) {
+@@ -113,7 +124,7 @@ func (c *client) receive() (string, error) {
  }
  
  func (s *server) websocket(w http.ResponseWriter, r *http.Request) {
@@ -284,7 +390,7 @@ index 7f30af7..4dab0d1 100644
  	}
 diff --git a/tls.go b/tls.go
 new file mode 100644
-index 0000000..ed29a75
+index 0000000..0cb3a4b
 --- /dev/null
 +++ b/tls.go
 @@ -0,0 +1,223 @@
@@ -400,7 +506,7 @@ index 0000000..ed29a75
 +	if err != nil {
 +		return err
 +	}
-+	defer os.RemoveAll(tmp)
++	defer func() { _ = os.RemoveAll(tmp) }()
 +	if err := os.WriteFile(filepath.Join(tmp, "cert.pem"), chain, 0o600); err != nil {
 +		return err
 +	}
@@ -513,10 +619,10 @@ index 0000000..ed29a75
 +}
 diff --git a/tls_test.go b/tls_test.go
 new file mode 100644
-index 0000000..7387bd9
+index 0000000..991c10c
 --- /dev/null
 +++ b/tls_test.go
-@@ -0,0 +1,56 @@
+@@ -0,0 +1,62 @@
 +package main
 +
 +import (
@@ -556,7 +662,10 @@ index 0000000..7387bd9
 +	}
 +
 +	keys := 0
-+	filepath.Walk(store.dir, func(path string, info os.FileInfo, _ error) error {
++	err = filepath.Walk(store.dir, func(path string, info os.FileInfo, err error) error {
++		if err != nil {
++			return err
++		}
 +		if !info.IsDir() {
 +			data, _ := os.ReadFile(path)
 +			keys += strings.Count(string(data), "PRIVATE KEY-----") / 2
@@ -566,6 +675,9 @@ index 0000000..7387bd9
 +		}
 +		return nil
 +	})
++	if err != nil {
++		t.Fatal(err)
++	}
 +	if keys != 1 {
 +		t.Errorf("%d private keys saved, want only the server's", keys)
 +	}
