@@ -224,6 +224,17 @@ function connect() {
     }
   };
 }
+function pinFromAddress() {
+  const scanned = location.hash.match(/^#(\d{6})$/);
+  if (!scanned) return;
+  history.replaceState(null, "", location.pathname);
+  pin = scanned[1];
+  const before = socket;
+  socket = null;
+  if (before) { before.close(); setOnline(false); }
+  connect();
+}
+addEventListener("hashchange", pinFromAddress);
 const send = text => { if (online && socket.readyState === 1) socket.send(text); };
 const buzz = () => navigator.vibrate && navigator.vibrate(8);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) connect(); });
@@ -411,6 +422,7 @@ document.querySelectorAll("[data-send]").forEach(el => {
 });
 
 setOnline(false);
+pinFromAddress();
 show(!pin);
 connect();
 </script>

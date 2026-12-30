@@ -11,20 +11,28 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
+
+	"rsc.io/qr"
 )
 
 const (
-	port  = "8765"
-	usage = `Deck Remote: use your phone as a mouse and media remote.
+	port   = "8765"
+	qrPort = "8766"
+	usage  = `Deck Remote: use your phone as a mouse and media remote.
 
+  ./deck-remote              start now and show a QR code to scan, Ctrl+C stops it
   ./deck-remote install      install and start (also starts by itself after a reboot)
   ./deck-remote info         show the address and PIN again
   ./deck-remote new-pin      make a new PIN
   ./deck-remote uninstall    remove everything
-  ./deck-remote run          run in this terminal (add --dry-run to only print events)
+  ./deck-remote run          what the installed service runs: no QR code, no action log
+  ./deck-remote help         show this help
+
+  Add --dry-run to the first one or to run, to only print events.
 `
 	unit = `[Unit]
 Description=Deck Remote (phone mouse and media control)
@@ -52,11 +60,13 @@ func main() {
 	if len(os.Args) > 1 {
 		arg = os.Args[1]
 	}
-	if arg != "" && os.Getuid() == 0 && !dryRun() {
+	if os.Getuid() == 0 && !dryRun() {
 		fail(errors.New("run this as your normal user, without sudo"))
 	}
 	var err error
 	switch arg {
+	case "", "--dry-run":
+		err = run(true)
 	case "install":
 		err = install()
 	case "uninstall":
@@ -69,7 +79,7 @@ func main() {
 			err = printInfo()
 		}
 	case "run":
-		err = run()
+		err = run(false)
 	default:
 		fmt.Print(usage)
 	}
@@ -78,42 +88,77 @@ func main() {
 	}
 }
 
-func dryRun() bool { return len(os.Args) > 2 && os.Args[2] == "--dry-run" }
+func dryRun() bool { return slices.Contains(os.Args[1:], "--dry-run") }
 
 func fail(err error) {
 	fmt.Fprintln(os.Stderr, "Error:", err)
 	os.Exit(1)
 }
 
-func run() error {
+func run(session bool) error {
 	pin, err := loadPIN()
 	if err != nil {
 		return err
 	}
-	listener, err := net.Listen("tcp4", ":"+port)
-	if err != nil {
-		return err
+	var url string
+	if session {
+		if url, err = remoteURL(); err != nil {
+			return err
+		}
+	}
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
+	failed := make(chan error, 2)
+	var code *qr.Code
+	if session {
+		if code, err = qr.Encode(url+"/#"+pin, qr.L); err != nil {
+			return err
+		}
+		qrListener, err := net.Listen("tcp4", "127.0.0.1:"+qrPort)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = qrListener.Close() }()
+		go func() { failed <- serve(qrListener, qrPage(url, pin, code)) }()
 	}
 	in, err := newInput(dryRun())
 	if err != nil {
 		return err
 	}
 	defer in.close()
+	if session {
+		if err := stopService(); err != nil {
+			return err
+		}
+	}
+	listener, err := net.Listen("tcp4", ":"+port)
+	if err != nil {
+		return err
+	}
 	s := newServer(in, pin)
-	web := &http.Server{Handler: s.routes(), ReadHeaderTimeout: 10 * time.Second}
-	failed := make(chan error, 1)
-	go func() { failed <- web.Serve(listener) }()
+	if session {
+		s.actions = &actionLog{out: os.Stdout}
+		fmt.Print("\n", terminalQR(code))
+	}
+	go func() { failed <- serve(listener, s.routes()) }()
 	if err := printInfo(); err != nil {
 		return err
 	}
-	stop := make(chan os.Signal, 1)
-	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
+	if session {
+		openBrowser("http://localhost:" + qrPort)
+	}
 	select {
 	case err = <-failed:
 	case <-stop:
 	}
 	s.releaseAll()
+	s.actions.flush()
 	return err
+}
+
+func serve(listener net.Listener, handler http.Handler) error {
+	web := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
+	return web.Serve(listener)
 }
 
 func loadPIN() (string, error) {
@@ -133,14 +178,22 @@ func loadPIN() (string, error) {
 	return pin, os.WriteFile(pinPath, []byte(pin+"\n"), 0o600)
 }
 
+func remoteURL() (string, error) {
+	conn, err := net.Dial("udp4", "192.0.2.1:9")
+	if err != nil {
+		return "", errors.New("the Deck isn't on Wi-Fi yet. Connect it, then try again")
+	}
+	defer func() { _ = conn.Close() }()
+	return fmt.Sprintf("http://%s:%s", conn.LocalAddr().(*net.UDPAddr).IP, port), nil
+}
+
 func printInfo() error {
 	pin, err := loadPIN()
 	if err != nil {
 		return err
 	}
-	if conn, err := net.Dial("udp4", "192.0.2.1:9"); err == nil {
-		fmt.Printf("\n  On your phone, open:  http://%s:%s\n", conn.LocalAddr().(*net.UDPAddr).IP, port)
-		_ = conn.Close()
+	if url, err := remoteURL(); err == nil {
+		fmt.Printf("\n  On your phone, open:  %s\n", url)
 	} else {
 		fmt.Println("\n  The Deck isn't on Wi-Fi yet. Connect it, then run: ./deck-remote info")
 	}

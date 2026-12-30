@@ -1,23 +1,73 @@
 #!/usr/bin/env python3
+import contextlib
 import os
 import re
+import shutil
+import signal
+import socket
 import subprocess
 import tempfile
 import time
 from pathlib import Path
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import TimeoutError as PlaywrightTimeout, sync_playwright
 
 HERE = Path(__file__).resolve().parent
 TMP = Path(tempfile.mkdtemp(prefix="deck-remote-"))
 URL = "http://127.0.0.1:8765/"
+QR_URL = "http://localhost:8766"
+QR_START = "\x1b[38;5;16;48;5;231m"
 env = dict(os.environ, HOME=str(TMP), E2E_DIR=str(TMP), PATH=f"{HERE / 'bin'}:{os.environ['PATH']}")
+for name in ("xdg-open", "systemctl"):
+    assert shutil.which(name, path=env["PATH"]) == str(HERE / "bin" / name), f"the stand-in for {name} isn't used"
+UNIT = TMP / ".config/systemd/user/deck-remote.service"
+UNIT.parent.mkdir(parents=True)
+UNIT.touch()
 log = open(TMP / "log", "w")
-server = subprocess.Popen([HERE.parent / "deck-remote", "run", "--dry-run"], env=env, stdout=log, stderr=log)
+started = []
 
 
 def output():
     return (TMP / "log").read_text()
+
+
+def recorded(name):
+    path = TMP / name
+    return path.read_text().splitlines() if path.exists() else []
+
+
+def start(*args):
+    before = len(output())
+    process = subprocess.Popen([HERE.parent / "deck-remote", *args], env=env, stdout=log, stderr=log,
+                               start_new_session=True)
+    started.append(process)
+    for _ in range(50):
+        if "PIN:" in output()[before:] or process.poll() is not None:
+            break
+        time.sleep(0.1)
+    time.sleep(0.3)
+    return process
+
+
+def ctrl_c(process):
+    os.killpg(process.pid, signal.SIGINT)
+    return process.wait(5)
+
+
+def is_open(host, port):
+    try:
+        socket.create_connection((host, port), 2).close()
+        return True
+    except ConnectionRefusedError:
+        return False
+
+
+def action_lines(text):
+    return re.findall(r"^\d\d:\d\d:\d\d  (.*)$", text, re.M)
+
+
+def outside_events(text):
+    return "\n".join(line for line in text.splitlines() if not line.startswith("[Deck Remote "))
 
 
 def events(text):
@@ -47,16 +97,75 @@ def typed(got):
             text += ("!" if c == "1" else c.upper()) if shift else c
     return text
 
+server = start("--dry-run")
 try:
-    time.sleep(1)
     pin = re.search(r"PIN:\s+(\d{6})", output())[1]
+    address = re.search(r"open:\s+(http://([\d.]+):8765)", output())
     wrong = "000000" if pin != "000000" else "111111"
     with sync_playwright() as p:
         browser = p.chromium.launch()
-        context = browser.new_context(viewport={"width": 390, "height": 760}, has_touch=True,
-                                      is_mobile=True, device_scale_factor=2)
-        page = context.new_page()
+        phone = dict(viewport={"width": 390, "height": 760}, has_touch=True, is_mobile=True, device_scale_factor=2)
         errors = []
+
+        def signed_in_without_a_trace(tab):
+            try:
+                tab.wait_for_selector("body.online", timeout=5000)
+            except PlaywrightTimeout:
+                return False
+            entries = tab.context.new_cdp_session(tab).send("Page.getNavigationHistory")["entries"]
+            return (tab.is_visible("#pad") and not tab.is_visible("#login") and tab.input_value("#pin") == ""
+                    and tab.evaluate("location.href") == URL and not any(pin in e["url"] for e in entries))
+
+        scans = browser.new_context(**phone)
+        scans.on("weberror", lambda e: errors.append(str(e.error)))
+        tab = scans.new_page()
+        tab.goto(URL + "#" + pin)
+        check("scanning signs in with nothing typed and leaves no PIN in the address", signed_in_without_a_trace(tab))
+        tab.screenshot(path=TMP / "scanned.png")
+        tab.close()
+        tab = scans.new_page()
+        tab.goto(URL)
+        tab.wait_for_selector("body.online")
+        tab.evaluate("wrong => localStorage.setItem('pin', wrong)", wrong)
+        tab.goto("about:blank")
+        tab.goto(URL + "#" + pin)
+        check("a scanned PIN wins over a wrong stored one", signed_in_without_a_trace(tab)
+              and tab.evaluate("localStorage.getItem('pin')") == pin)
+        tab.evaluate("localStorage.clear()")
+        tab.goto("about:blank")
+        tab.goto(URL)
+        asked = tab.is_visible("#login")
+        tab.goto(URL + "#" + pin)
+        check("scanning works in a tab that already asks for the PIN", asked and signed_in_without_a_trace(tab))
+        scans.close()
+
+        fits = "document.documentElement.scrollWidth <= innerWidth"
+        for width, height in ((1280, 800), (390, 760)):
+            for scheme in ("dark", "light"):
+                deck = browser.new_page(viewport={"width": width, "height": height}, color_scheme=scheme)
+                deck.goto(QR_URL)
+                check(f"QR page shows the picture, address and PIN at {width}, {scheme}",
+                      deck.evaluate("document.querySelector('img').naturalWidth") > 200
+                      and "QR code" in deck.get_attribute("img", "alt")
+                      and deck.inner_text("#address") == address[1] and deck.inner_text("#pin") == pin
+                      and deck.evaluate(fits))
+                deck.screenshot(path=TMP / f"qr-{width}-{scheme}.png", full_page=True)
+                deck.close()
+        opened = recorded("browser")
+        check("the QR page opens by itself, without the PIN in its address",
+              [line.split()[1:] for line in opened] == [[QR_URL]], opened)
+        check("the terminal shows the QR code", output().count(QR_START) > 10)
+        check("other devices can't reach the QR page", is_open("127.0.0.1", 8766) and not is_open(address[2], 8766)
+              and is_open(address[2], 8765))
+        check("an installed service is stopped", recorded("systemctl") == ["--user stop deck-remote.service"],
+              recorded("systemctl"))
+        second = start("--dry-run")
+        check("a second session fails and touches nothing", second.poll() == 1 and server.poll() is None
+              and len(recorded("systemctl")) == 1 and len(recorded("browser")) == 1 and is_open("127.0.0.1", 8765),
+              (second.poll(), recorded("systemctl"), recorded("browser")))
+
+        context = browser.new_context(**phone)
+        page = context.new_page()
         page.on("pageerror", lambda e: errors.append(str(e)))
 
         def login(value):
@@ -110,6 +219,21 @@ try:
             wheel = [v for t, c, v in got if (t, c) == (REL, WHEEL)]
             check(f"pinch {name} zooms", got[:1] == [(KEY, CTRL, 1)] and got[-1] == (KEY, CTRL, 0)
                   and wheel and all(v == sign for v in wheel), got)
+
+        page.wait_for_timeout(1200)
+        before = len(output())
+        touch("touchStart", (150, 250))
+        touch("touchEnd")
+        slide([((100, 200), (200, 230))])
+        page.tap("#typebtn")
+        page.keyboard.type("hello")
+        page.wait_for_timeout(1300)
+        page.tap("#typebtn")
+        said = output()[before:]
+        check("one line for a click, a drag and typing",
+              action_lines(said) == ["left click", "moved the cursor", "typed 5 characters"], action_lines(said))
+        check("typed text is never shown", typed(events(said)) == "hello"
+              and outside_events(said).count("\n") == 2, outside_events(said))
 
         got = during(lambda: page.tap("[data-button=esc]"))
         check("Esc", got == [(KEY, ESC, 1), (KEY, ESC, 0)], got)
@@ -259,6 +383,40 @@ try:
         page = context.new_page()
         page.goto(URL)
         page.wait_for_selector("body.online")
+        cdp = context.new_cdp_session(page)
+        before = len(output())
+        touch("touchStart", left)
+        page.wait_for_timeout(100)
+        held = events(output()[before:])
+        code = ctrl_c(server)
+        time.sleep(0.3)
+        got = events(output()[before:])
+        check("Ctrl+C releases a held button and exits with 0", held == [(KEY, LEFT, 1)] and (KEY, LEFT, 0) in got
+              and code == 0, (code, got))
+        check("Ctrl+C frees both ports", not is_open("127.0.0.1", 8765) and not is_open("127.0.0.1", 8766))
+        alive = subprocess.run(["ps", "-o", "command=", "-p", recorded("browser")[0].split()[0]],
+                               capture_output=True, text=True).stdout
+        check("Ctrl+C leaves the browser open", "sleep 600" in alive, alive)
+        touch("touchEnd")
+
+        before = len(output())
+        server = start("run", "--dry-run")
+        page.wait_for_selector("body.online")
+        touch("touchStart", (150, 250))
+        touch("touchEnd")
+        page.wait_for_timeout(400)
+        said = output()[before:]
+        check("the service's command has no QR code, action lines or QR page",
+              events(said) == [(KEY, LEFT, 1), (KEY, LEFT, 0)] and QR_START not in said and not action_lines(said)
+              and not is_open("127.0.0.1", 8766) and len(recorded("browser")) == 1, said)
+        check("and doesn't stop the service", len(recorded("systemctl")) == 1, recorded("systemctl"))
+        ctrl_c(server)
+
+        UNIT.unlink()
+        server = start("--dry-run")
+        check("without an installed service, systemctl isn't called", server.poll() is None
+              and is_open("127.0.0.1", 8766) and len(recorded("systemctl")) == 1, recorded("systemctl"))
+        page.wait_for_selector("body.online")
         page.evaluate("localStorage.clear()")
         page.reload()
         for _ in range(6):
@@ -272,8 +430,12 @@ try:
          "-H", "Sec-WebSocket-Key: eA==", URL + "ws"], capture_output=True, text=True).stdout
     check("other websites can't connect", " 403 " in reply.split("\n")[0], reply)
 finally:
-    server.terminate()
-    server.wait(5)
+    for process in started:
+        process.kill()
+        process.wait(5)
+    for line in recorded("browser"):
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(int(line.split()[0]), signal.SIGTERM)
 
 print(f"\n{sum(results)} of {len(results)} passed. Screenshots: {TMP}")
 raise SystemExit(not all(results))
