@@ -1,4 +1,4 @@
-package main
+package phone
 
 import (
 	"bufio"
@@ -15,6 +15,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/merlinsbeard/deck-remote/internal/deck"
 )
 
 //go:embed page.html
@@ -25,9 +27,8 @@ const (
 	lockout  = 30 * time.Second
 )
 
-type server struct {
-	in      *smoother
-	media   *media
+type Server struct {
+	deck    *deck.Deck
 	pin     string
 	jobs    chan [2]string
 	text    chan string
@@ -39,20 +40,20 @@ type server struct {
 	lockedUntil time.Time
 }
 
-func newServer(in *input, pin string) *server {
-	s := &server{in: newSmoother(in), media: &media{in: in}, pin: pin,
+func NewServer(d *deck.Deck, pin string, log io.Writer) *Server {
+	s := &Server{deck: d, pin: pin, actions: newActionLog(log),
 		jobs: make(chan [2]string, 20), text: make(chan string, 200), clients: map[*client]bool{}}
 	go s.work()
 	go func() {
 		for text := range s.text {
-			s.in.typeText(text)
+			s.deck.Type(text)
 		}
 	}()
 	go s.refresh()
 	return s
 }
 
-func (s *server) routes() http.Handler {
+func (s *Server) Routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -112,7 +113,7 @@ func (c *client) receive() (string, error) {
 	}
 }
 
-func (s *server) websocket(w http.ResponseWriter, r *http.Request) {
+func (s *Server) websocket(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("Origin") != "http://"+r.Host {
 		http.Error(w, "wrong origin", http.StatusForbidden)
 		return
@@ -151,7 +152,7 @@ func (s *server) websocket(w http.ResponseWriter, r *http.Request) {
 		s.mu.Unlock()
 		for b, down := range c.held {
 			if down {
-				s.in.button(b, false)
+				s.deck.Button(b, false)
 			}
 		}
 	}()
@@ -174,7 +175,7 @@ func (s *server) websocket(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *server) login(pin string) string {
+func (s *Server) login(pin string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if time.Now().Before(s.lockedUntil) {
@@ -190,27 +191,27 @@ func (s *server) login(pin string) string {
 	return "badpin"
 }
 
-func (s *server) handle(c *client, msg []string) {
+func (s *Server) handle(c *client, msg []string) {
 	if len(msg) == 2 {
 		switch kind, arg := msg[0], msg[1]; {
-		case kind == "c" && buttons[arg] != 0:
+		case kind == "c" && deck.IsButton(arg):
 			s.actions.say(actionNames["c "+arg])
 			go func() {
-				s.in.button(arg, true)
+				s.deck.Button(arg, true)
 				time.Sleep(30 * time.Millisecond)
-				s.in.button(arg, false)
+				s.deck.Button(arg, false)
 			}()
-		case kind == "k" && mediaKeys[arg] != 0, kind == "v" && volumeKeys[arg] != 0:
+		case (kind == "k" || kind == "v") && actionNames[kind+" "+arg] != "":
 			s.actions.say(actionNames[kind+" "+arg])
 			s.enqueue(kind, arg)
 		case kind == "z":
 			if n, err := strconv.Atoi(arg); err == nil {
 				s.actions.add("zoomed", 1)
-				s.in.zoom(int32(max(-10, min(10, n))))
+				s.deck.Zoom(int32(max(-10, min(10, n))))
 			}
 		}
 	} else if len(msg) == 3 {
-		if msg[0] == "b" && buttons[msg[1]] != 0 {
+		if msg[0] == "b" && deck.IsButton(msg[1]) {
 			switch {
 			case msg[2] != "1":
 			case msg[1] == "tab" || msg[1] == "backspace":
@@ -219,7 +220,7 @@ func (s *server) handle(c *client, msg []string) {
 				s.actions.say(actionNames["b "+msg[1]])
 			}
 			c.held[msg[1]] = msg[2] == "1"
-			s.in.button(msg[1], msg[2] == "1")
+			s.deck.Button(msg[1], msg[2] == "1")
 			return
 		}
 		x, errX := strconv.Atoi(msg[1])
@@ -231,22 +232,22 @@ func (s *server) handle(c *client, msg []string) {
 		switch msg[0] {
 		case "m":
 			s.actions.add("moved the cursor", 1)
-			s.in.move(dx, dy)
+			s.deck.Move(dx, dy)
 		case "s":
 			s.actions.add("scrolled", 1)
-			s.in.scroll(dx, dy)
+			s.deck.Scroll(dx, dy)
 		}
 	}
 }
 
-func (s *server) enqueue(kind, arg string) {
+func (s *Server) enqueue(kind, arg string) {
 	select {
 	case s.jobs <- [2]string{kind, arg}:
 	default:
 	}
 }
 
-func (s *server) connected() []*client {
+func (s *Server) connected() []*client {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	list := make([]*client, 0, len(s.clients))
@@ -256,16 +257,16 @@ func (s *server) connected() []*client {
 	return list
 }
 
-func (s *server) work() {
+func (s *Server) work() {
 	for job := range s.jobs {
 		switch job[0] {
 		case "k":
-			s.media.press(job[1])
+			s.deck.Media(job[1])
 			continue
 		case "v":
-			s.media.volume(job[1])
+			s.deck.Volume(job[1])
 		}
-		if state := volumeState(); state != "" {
+		if state := s.deck.VolumeState(); state != "" {
 			for _, c := range s.connected() {
 				c.send(state)
 			}
@@ -273,7 +274,7 @@ func (s *server) work() {
 	}
 }
 
-func (s *server) refresh() {
+func (s *Server) refresh() {
 	for range time.Tick(4 * time.Second) {
 		list := s.connected()
 		for _, c := range list {
@@ -285,8 +286,7 @@ func (s *server) refresh() {
 	}
 }
 
-func (s *server) releaseAll() {
-	for b := range buttons {
-		s.in.button(b, false)
-	}
+func (s *Server) Stop() {
+	s.deck.ReleaseAll()
+	s.actions.flush()
 }

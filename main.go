@@ -12,6 +12,9 @@ import (
 	"slices"
 	"syscall"
 	"time"
+
+	"github.com/merlinsbeard/deck-remote/internal/deck"
+	"github.com/merlinsbeard/deck-remote/internal/phone"
 )
 
 const (
@@ -61,26 +64,24 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	in, err := newInput(dryRun())
+	d, err := deck.Open(dryRun())
 	if err != nil {
 		return err
 	}
-	defer in.close()
+	defer d.Close()
 	listener, err := net.Listen("tcp4", ":"+port)
 	if err != nil {
 		return err
 	}
-	s := newServer(in, pin)
-	s.actions = newActionLog(os.Stdout)
-	go func() { failed <- serve(listener, s.routes()) }()
+	s := phone.NewServer(d, pin, os.Stdout)
+	go func() { failed <- serve(listener, s.Routes()) }()
 	fmt.Printf("\n%s\n  On your phone, open:  %s\n  PIN:                  %s\n\n", terminalQR(code), url, pin)
 	openBrowser("http://localhost:" + qrPort)
 	select {
 	case err = <-failed:
 	case <-stop:
 	}
-	s.releaseAll()
-	s.actions.flush()
+	s.Stop()
 	return err
 }
 

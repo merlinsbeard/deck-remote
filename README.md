@@ -32,7 +32,6 @@ The same two commands get a newer version. If Deck Remote is running, stop it wi
 You can also build it yourself, with Go 1.22 or later. The first build downloads one small library, so it needs the internet.
 
 ```sh
-cd src
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o deck-remote .
 ```
 
@@ -68,7 +67,7 @@ Typing covers English letters, numbers and symbols, and expects a US keyboard la
 
 ## Development
 
-Run these from `src/`:
+Run these from the top of the repo:
 
 ```sh
 go vet ./... && go test ./...
@@ -81,7 +80,7 @@ go build -o deck-remote . && python3 e2e/run.py
 
 The browser test drives the real binary in dry-run mode, so it needs a network connection and ports 8765 and 8766 free, but not a Steam Deck.
 
-Each pull request is checked by GitHub Actions. Each merge that changes `src/` publishes a new release.
+Each pull request is checked by GitHub Actions. Each merge that changes the program publishes a new release.
 
 [HANDOVER.md](HANDOVER.md) covers the design, the message format, the settings to tune and how releases are made.
 

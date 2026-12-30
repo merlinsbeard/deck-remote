@@ -36,7 +36,7 @@ While it runs:
 
 ## Commands
 
-Run the build and test commands from `src/`.
+Run the build and test commands from the top of the repo.
 
 ```
 # build (Go 1.22 or later, one dependency that go build downloads)
@@ -64,34 +64,45 @@ It prints to its terminal, and nothing is saved.
 
 ## Files
 
-In `src/`:
+At the top, the program itself:
 
 | File | What it does |
 |---|---|
 | `main.go` | Start and stop order, the PIN, the address, the help |
-| `session.go` | Draws the QR code, serves the QR page, opens the browser |
+| `qr.go` | Draws the QR code, serves the QR page, opens the browser |
 | `qr.html` | The QR page, embedded in the binary at build time |
-| `actions.go` | Turns phone actions into log lines, and joins bursts |
-| `server.go` | HTTP, a minimal WebSocket, sign-in, routing of phone messages |
-| `smooth.go` | Spreads movement into 4 ms steps, and handles Ctrl for pinch zoom |
-| `typing.go` | Turns text into key presses on a US layout |
-| `input.go` | Virtual mouse and keyboard through `/dev/uinput` |
-| `media.go` | Volume through `wpctl`, media through MPRIS using `busctl` |
-| `page.html` | The whole phone page, embedded in the binary at build time |
-| `e2e/` | Browser test with stand-ins for `wpctl`, `busctl` and `xdg-open` |
 
-In the root folder:
+In `internal/phone/`, everything the phone talks to:
 
 | File | What it does |
 |---|---|
+| `server.go` | HTTP, a minimal WebSocket, sign-in, routing of phone messages |
+| `actions.go` | Turns phone actions into log lines, and joins bursts |
+| `page.html` | The whole phone page, embedded in the binary at build time |
+
+In `internal/deck/`, everything that acts on the Deck:
+
+| File | What it does |
+|---|---|
+| `deck.go` | The only functions that the other packages can use |
+| `input.go` | Virtual mouse and keyboard through `/dev/uinput` |
+| `smooth.go` | Spreads movement into 4 ms steps, and handles Ctrl for pinch zoom |
+| `typing.go` | Turns text into key presses on a US layout |
+| `media.go` | Volume through `wpctl`, media through MPRIS using `busctl` |
+
+Each test is next to the code it tests. The rest:
+
+| File | What it does |
+|---|---|
+| `e2e/` | Browser test with stand-ins for `wpctl`, `busctl` and `xdg-open` |
 | `.github/workflows/ci.yml` | Lint, then tests |
 | `.github/workflows/release.yml` | Builds and publishes a release |
 | `.golangci.yml` | Linter settings: the standard checks plus `gofmt` |
 | `THIRD_PARTY_LICENSES.txt` | The licences of Go and `rsc.io/qr`. Both ask for it to go with the program |
 
-Movement path: `page.html` → WebSocket → `server.handle` → `smoother` → `input` → `/dev/uinput`.
-Media and volume go through a separate queue (`server.work`), so a slow command never holds up the cursor.
-Log path: `server.handle`, and the typing branch of `server.websocket`, → `actionLog` → terminal.
+Movement path: `page.html` → WebSocket → `Server.handle` → `Deck.Move` → `smoother` → `input` → `/dev/uinput`.
+Media and volume go through a separate queue (`Server.work`), so a slow command never holds up the cursor.
+Log path: `Server.handle`, and the typing branch of `Server.websocket`, → `actionLog` → terminal.
 
 On the Deck it is one file, and it writes no others. The PIN is only in memory.
 
@@ -133,18 +144,19 @@ What the terminal prints:
 
 | Setting | Where | Now | Effect |
 |---|---|---|---|
-| `POINTER` | `page.html` | 1.6 | Standard cursor speed, until changed with the slider |
-| `SCROLL` | `page.html` | 1 | Negative flips the direction |
-| `ZOOM` | `page.html` | 0.14 | Lower zooms faster |
-| `smoothing` | `smooth.go` | 14 ms | Higher is smoother but lags more |
-| `volumeStep` | `media.go` | 5 | Percent per press |
-| `port` | `main.go` | 8765 | Also change the firewall rule, `README.md`, `session_test.go` and `e2e/run.py` |
-| `qrPort` | `session.go` | 8766 | Also change `README.md`, `session_test.go` and `e2e/run.py` |
-| `burstPause` | `actions.go` | 1 s | A pause this long ends a burst in the log |
+| `POINTER` | `internal/phone/page.html` | 1.6 | Standard cursor speed, until changed with the slider |
+| `SCROLL` | `internal/phone/page.html` | 1 | Negative flips the direction |
+| `ZOOM` | `internal/phone/page.html` | 0.14 | Lower zooms faster |
+| `smoothing` | `internal/deck/smooth.go` | 14 ms | Higher is smoother but lags more |
+| `volumeStep` | `internal/deck/media.go` | 5 | Percent per press |
+| `port` | `main.go` | 8765 | Also change the firewall rule, `README.md`, `qr_test.go` and `e2e/run.py` |
+| `qrPort` | `qr.go` | 8766 | Also change `README.md`, `qr_test.go` and `e2e/run.py` |
+| `burstPause` | `internal/phone/actions.go` | 1 s | A pause this long ends a burst in the log |
 
 ## Decisions, and why
 
 - **Go binary.** Ben asked for it so there is nothing to install. It replaced a first draft in Python.
+- **Two packages, `phone` and `deck`.** Ben didn't want all the code in one folder. `phone` is everything the phone talks to, and `deck` is everything that acts on the Deck. The program at the top imports both, `phone` imports `deck`, and `deck` imports neither. So nothing outside `deck` can reach key codes or `/dev/uinput`, only the functions in `deck.go`. The folders follow [Go's official layout](https://go.dev/doc/modules/layout): the program at the top, its packages in `internal/`.
 - **One command starts it, Ctrl+C stops it.** Ben wants the remote only when he needs it, and wants it simple. He already has the program, so there is no install and no service. The remote and the QR page are one process, so one Ctrl+C stops both.
 - **A new PIN each start, only in memory.** Ben asked for it: he uses the remote on his own network only. There is no PIN file and no command to change the PIN, and an old QR code is useless after the next start. The price is that each phone has to scan again.
 - **No encryption.** Ben chose on 31 December 2026 to leave it out and keep it simple. An optional HTTPS patch, `src/encryption.patch`, is in git history at `cedb620`.
@@ -166,7 +178,7 @@ What the terminal prints:
 - Finish pending movement before any press, so clicks land where the finger stopped (`smoother.button`).
 - Release Ctrl before any press or normal scroll, and 200 ms after the last zoom step. Otherwise a click becomes Ctrl+click.
 - Release held buttons when a phone disconnects.
-- Keep the `Origin` check in `server.websocket`. It stops other websites on the phone from connecting.
+- Keep the `Origin` check in `Server.websocket`. It stops other websites on the phone from connecting.
 - Keep the lockout: five wrong PINs block sign-in for 30 seconds.
 - Hold the `smoother` lock for each whole keystroke, so Shift can't overlap with a click (`typeText`).
 - Keep the text field invisible but full size and in view, with large text. Safari zooms or scrolls to small or hidden fields. Page zoom is turned off for the same reason.
@@ -177,7 +189,7 @@ What the terminal prints:
 - Never log what is typed. The log only counts the characters. Only `--dry-run` prints key events.
 - Keep the start order in `run`: signals, address, port 8766, input devices, port 8765, then the QR code, the address and PIN, and the browser. A second copy fails on port 8766 without touching anything.
 - Make the PIN and work out the address once per start, in `run`. The QR code, the QR page and the terminal must all show the same ones.
-- Keep the stop order: release every button, print the open burst, return.
+- Keep the stop order: release every button, print the open burst (`Server.Stop`), then close the input devices and return.
 - Keep the QR page on `127.0.0.1`, and keep its `Host` check. Without the check, a website open on the Deck could point its own name at 127.0.0.1 and read the PIN.
 - Keep `Cache-Control: no-store` and `X-Frame-Options: DENY` on the QR page, so the PIN isn't stored and other websites can't show the page inside theirs.
 - Remove the PIN from the phone's address bar as soon as the page has read it (`pinFromAddress`).
@@ -192,7 +204,12 @@ What the terminal prints:
 
 The code has no comments, so the reasons live here.
 
-**Input (`input.go`)**
+**What other packages see (`internal/deck/deck.go`)**
+
+- `Deck` is a struct and not a Go `interface`, because `deck.Open(true)`, a dry run, is the stand-in that tests need.
+- `Deck.Media`, `Deck.Volume` and `Deck.VolumeState` are called only from `Server.work`, one at a time. `media.lastPlayer` has no lock.
+
+**Input (`internal/deck/input.go`)**
 
 - `device.fd` is -1 in a dry run, and `closedFD` (-2) after `close`. Then `emit` does nothing. Text can still be on its way when the program stops, and treating a closed device as a dry run would print its key codes.
 - Button codes from 0x110 are mouse buttons. Lower codes go to the keyboard device.
@@ -200,49 +217,50 @@ The code has no comments, so the reasons live here.
 - Each event starts with 16 empty bytes. The kernel fills in the time.
 - `input.scroll` takes 1/120ths of a wheel notch, and also sends whole notches for older apps.
 
-**Movement and zoom (`smooth.go`)**
+**Movement and zoom (`internal/deck/smooth.go`)**
 
 - `smoother.pending` holds move x, move y, scroll x, scroll y.
 - `smoother.ctrlTimer` is set only while Ctrl is held for a pinch. Each zoom step replaces the timer, so an old timer checks that it is still the current one before it releases Ctrl.
 - `ctrlSettle` is there because the mouse and keyboard are separate devices. The desktop needs a moment to see Ctrl change before the next wheel turn or click.
 
-**Typing (`typing.go`)**
+**Typing (`internal/deck/typing.go`)**
 
 - `keyTime` is 4 ms because apps can miss keys that are faster.
 
-**Connection and queues (`server.go`)**
+**Connection and queues (`internal/phone/server.go`)**
 
 - The Deck pings every 4 seconds. After 12 seconds of silence it closes the connection, because the phone slept or left Wi-Fi.
 - When a queue is full, new messages are dropped: 200 waiting typing messages (about 20,000 characters), or 20 waiting media and volume presses.
 
-**Media (`media.go`)**
+**Media (`internal/deck/media.go`)**
 
 - `pickPlayer` prefers a player that is playing, then the one last controlled.
 - `volumeState` returns an empty string when the volume is unknown.
 
-**Start and QR code (`main.go`, `session.go`)**
+**Start and QR code (`main.go`, `qr.go`)**
 
 - `signal.Notify` comes first in the start order, so an early Ctrl+C still releases everything.
 - The `net.Dial` in `remoteURL` sends nothing. It only asks which network card would be used. `probeAddress` is a variable so that a test can act as if there is no Wi-Fi.
 - `serveQRPage` opens port 8766 and returns the QR code, which the terminal shows too. `qrPort` is a variable so that a test can use any free port.
-- `s.actions` is set before the server starts. Setting it later would be a race with the first phone, and the log's functions crash on a nil `*actionLog`.
+- `NewServer` makes the action log before it starts anything. Setting it later would be a race with the first phone, and the log's functions crash on a nil `*actionLog`.
 - `terminalQR` sets black and white itself (256-colour 16 and 231). Otherwise a light terminal theme shows the code inverted, and some phones can't read that. One character holds two squares, one above the other.
 - The picture on the QR page is a `data:` address inside the page. It is passed as `template.URL`, because Go's templates block `data:` addresses otherwise.
 - `openBrowser` uses `Setsid`. Otherwise Ctrl+C in the terminal would also reach the browser and close it. If there is no `xdg-open`, it prints the page's address.
 - `_ =` marks an error that is ignored on purpose. The linter's `errcheck` stays on, so a new ignored error is still found. One of them can hide a real failure: a failed write to `/dev/uinput`.
 
-**Action log (`actions.go`)**
+**Action log (`internal/phone/actions.go`)**
 
+- `actionNames` also decides which media and volume messages are accepted. A new one needs its key in `mediaKeys` or `volumeKeys` in `input.go`, and its name here.
 - `print` puts each line in the channel `actionLog.lines`, and one goroutine writes them to the terminal, in order. The channel holds 100 lines. When it is full, new lines are dropped.
 - An empty line in the channel is not printed. It makes the goroutine report on `flushed` that everything before it is written. `flush` waits 200 ms for that at most, so a paused terminal can't stop the program from ending.
 - There is one open burst and one timer. Another action, or a burst of another kind, prints the open burst first, so lines stay in order.
 - Each `add` replaces `actionLog.timer`. A late old timer checks that it is still the current one before it ends the burst. No test covers this.
 - The time on a burst's line is when the burst ended.
-- Actions are logged in `server.handle`, not in `enqueue`, because the refresh every 4 seconds goes through `enqueue` too.
+- Actions are logged in `Server.handle`, not in `enqueue`, because the refresh every 4 seconds goes through `enqueue` too.
 - Media and volume presses are logged even when the full queue drops them. Dropped typing isn't logged.
 - Messages the page never sends, such as `c esc`, are accepted but print nothing.
 
-**Page (`page.html`)**
+**Page (`internal/phone/page.html`)**
 
 - `pinFromAddress` accepts exactly six digits, which win over a stored PIN. It also runs on `hashchange`. Without that, scanning into a tab that already shows the page would do nothing and leave the PIN in the address bar.
 - `pinFromAddress` lets go of the old connection before it closes it. Otherwise a late `badpin` for the old PIN would erase the scanned one.
@@ -264,7 +282,7 @@ The code has no comments, so the reasons live here.
 - The restart test starts the program once more if the new PIN is the same as the old one, which happens 1 time in a million.
 - In the browser test, VLC is paused and Firefox is playing. The `wpctl` stand-in keeps volume and mute in `$E2E_DIR/vol`.
 - `TestClosedDevicePrintsNothing` runs itself as a second process, to see everything that is printed.
-- `TestPausedTerminalBlocksNothing` uses a terminal that never finishes a write, and more actions than the log can hold.
+- `TestPausedTerminalBlocksNothing` uses a terminal that never finishes a write, and more actions than the log can hold. It also runs itself as a second process, and reads the events of a dry run there. The last one must be the release of the held button.
 - `TestWithoutWiFiItDoesNotStart` and `TestQRCodeHoldsAddressAndPIN` change `probeAddress`, so they need no network.
 - The keyboard test shrinks the visible height before the page height, because iPhones do it in that order.
 - The stuck-zoom test has to allow zoom first, and waits 2.8 seconds for the page's own `undoZoom` checks to finish.
@@ -274,8 +292,8 @@ The code has no comments, so the reasons live here.
 ## Pipelines and releases
 
 - `ci.yml` runs on each pull request. `lint` runs first, then `test`: the Go tests and the browser test. `test` doesn't run when `lint` fails.
-- `release.yml` runs when a merge to `main` changes `src/`. It runs `ci.yml` again, because `main` can differ from what the pull request tested. Then it builds the program and publishes it with `THIRD_PARTY_LICENSES.txt`.
-- **To make a release, merge a change in `src/`.** The pipeline takes the newest `v*` tag and adds 1 to its last number. The first release is `v0.0.1`. To move to `v0.1`, tag `v0.1.0` by hand, and the next merge makes `v0.1.1`. Changing only the docs makes no release.
+- `release.yml` runs when a merge to `main` changes what the program is built from: a `.go` or `.html` file, `go.mod` or `go.sum`. When the program embeds a new kind of file, add it to `paths` there, or changing that file makes no release. It runs `ci.yml` again, because `main` can differ from what the pull request tested. Then it builds the program and publishes it with `THIRD_PARTY_LICENSES.txt`.
+- **To make a release, merge a change to one of those files.** The pipeline takes the newest `v*` tag and adds 1 to its last number. The first release is `v0.0.1`. To move to `v0.1`, tag `v0.1.0` by hand, and the next merge makes `v0.1.1`. Changing only the docs or `e2e/` makes no release.
 - The publish job stops without a release when the newest tag already contains its commit. Otherwise, running an old failed release again would publish older code as the newest version. So tag by hand only after that commit's own release is done. Without any tags, git prints `fatal: Not a valid object name` there, which is harmless.
 - `cache: false` in the publish job: the published program is built only from downloads that Go checks against `go.sum`, not from a cache that another pipeline run saved.
 - The newest build is always at `https://github.com/merlinsbeard/deck-remote/releases/latest/download/deck-remote`. Keep the file's name, because that address depends on it.

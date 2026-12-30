@@ -1,17 +1,22 @@
-package main
+package phone
 
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"net"
 	"net/http/httptest"
+	"os"
+	"os/exec"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/merlinsbeard/deck-remote/internal/deck"
 )
 
 var actionLine = regexp.MustCompile(`^\d\d:\d\d:\d\d  (\S.*)$`)
@@ -25,16 +30,25 @@ func withoutTime(t *testing.T, line string) string {
 	return match[1]
 }
 
-func serverWithoutWorkers(out io.Writer) *server {
-	in := &input{mouse: &device{"m", -1}, keys: &device{"k", -1}}
-	return &server{in: newSmoother(in), pin: "123456", actions: newActionLog(out),
+func dryRun(t *testing.T) *deck.Deck {
+	t.Helper()
+	d, err := deck.Open(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+func serverWithoutWorkers(t *testing.T, out io.Writer) *Server {
+	t.Helper()
+	return &Server{deck: dryRun(t), pin: "123456", actions: newActionLog(out),
 		jobs: make(chan [2]string, 20), text: make(chan string, 6), clients: map[*client]bool{}}
 }
 
 func logged(t *testing.T, messages ...string) []string {
 	t.Helper()
 	var out bytes.Buffer
-	s := serverWithoutWorkers(&out)
+	s := serverWithoutWorkers(t, &out)
 	c := &client{held: map[string]bool{}}
 	for _, message := range messages {
 		s.handle(c, strings.Fields(message))
@@ -59,7 +73,7 @@ func TestActionsAreLoggedOncePerBurst(t *testing.T) {
 func TestTypedTextIsCountedNotShown(t *testing.T) {
 	r, w := io.Pipe()
 	defer time.AfterFunc(10*time.Second, func() { _ = w.Close() }).Stop()
-	web := httptest.NewServer(serverWithoutWorkers(w).routes())
+	web := httptest.NewServer(serverWithoutWorkers(t, w).Routes())
 	defer web.Close()
 	host := web.Listener.Addr().String()
 	conn, err := net.Dial("tcp", host)
@@ -113,12 +127,8 @@ type pausedTerminal struct{}
 func (pausedTerminal) Write([]byte) (int, error) { select {} }
 
 func TestPausedTerminalBlocksNothing(t *testing.T) {
-	in, read := capture(t)
-	s := newServer(in, "123456")
-	s.actions = newActionLog(pausedTerminal{})
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
+	if os.Getenv("PAUSED_TERMINAL") != "" {
+		s := NewServer(dryRun(t), "123456", pausedTerminal{})
 		c := &client{held: map[string]bool{}}
 		s.handle(c, []string{"b", "l", "1"})
 		s.actions.flush()
@@ -127,14 +137,22 @@ func TestPausedTerminalBlocksNothing(t *testing.T) {
 		}
 		s.handle(c, []string{"b", "l", "0"})
 		s.actions.flush()
-	}()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
+		os.Exit(0)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestPausedTerminalBlocksNothing$")
+	child.Env = append(os.Environ(), "PAUSED_TERMINAL=1")
+	out, err := child.Output()
+	if ctx.Err() != nil {
 		t.Fatal("a paused terminal holds up the phone")
 	}
-	if got := read(); got[len(got)-1] != 10000 {
-		t.Errorf("the last event is %d, want the button released", got[len(got)-1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if got, want := events[len(events)-1], "[Deck Remote Mouse] [{1 272 0}]"; got != want {
+		t.Errorf("the last event is %q, want the button released, %q", got, want)
 	}
 }
 

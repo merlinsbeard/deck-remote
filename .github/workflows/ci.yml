@@ -15,24 +15,18 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version: stable
-          cache-dependency-path: src/go.sum
       - uses: golangci/golangci-lint-action@v10
         with:
           version: v2.16.0
-          working-directory: src
 
   test:
     needs: lint
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: src
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
           go-version: stable
-          cache-dependency-path: src/go.sum
       - run: go test -race ./...
       - uses: actions/setup-python@v7
         with:
