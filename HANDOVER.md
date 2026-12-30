@@ -280,6 +280,7 @@ The code has no comments, so the reasons live here.
 
 - `e2e/run.py` needs a network connection, and ports 8765 and 8766 free, so stop a copy that runs on the same machine first. It stops if the stand-in for `xdg-open` isn't the one used. It prints the folder with its screenshots at the end.
 - It gives the program an empty `HOME`, and checks at the end that it is still empty.
+- `PAGE_SQUARES` reads the picture on the QR page as squares of 8 px, the size `rsc.io/qr` draws. The picture and the terminal both have a border of 4 squares, so they can be compared line by line.
 - The restart test starts the program once more if the new PIN is the same as the old one, which happens 1 time in a million.
 - In the browser test, VLC is paused and Firefox is playing. The `wpctl` stand-in keeps volume and mute in `$E2E_DIR/vol`.
 - `TestClosedDevicePrintsNothing` runs itself as a second process, to see everything that is printed.

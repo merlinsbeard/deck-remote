@@ -55,6 +55,22 @@ def not_the_pin():
     return "000000" if pin != "000000" else "111111"
 
 
+def terminal_squares():
+    lines = re.findall(re.escape(QR_START) + "(.*?)\x1b", output())
+    return ["".join("1" if c in dark else "0" for c in line) for line in lines for dark in ("▀█", "▄█")]
+
+
+PAGE_SQUARES = """() => {
+  const img = document.querySelector("img"), canvas = document.createElement("canvas");
+  const size = canvas.width = canvas.height = img.naturalWidth, square = 8;
+  const context = canvas.getContext("2d");
+  context.drawImage(img, 0, 0);
+  const pixels = context.getImageData(0, 0, size, size).data;
+  const middles = Array.from({ length: size / square }, (_, i) => i * square + square / 2);
+  return middles.map(y => middles.map(x => pixels[(y * size + x) * 4] < 128 ? "1" : "0").join(""));
+}"""
+
+
 def ctrl_c(process):
     os.killpg(process.pid, signal.SIGINT)
     return process.wait(5)
@@ -166,11 +182,13 @@ try:
                       and deck.inner_text("#address") == address[1] and deck.inner_text("#pin") == pin
                       and deck.evaluate(fits))
                 deck.screenshot(path=TMP / f"qr-{width}-{scheme}.png", full_page=True)
+                picture = deck.evaluate(PAGE_SQUARES)
                 deck.close()
         opened = recorded("browser")
         check("the QR page opens by itself, without the PIN in its address",
               [line.split()[1:] for line in opened] == [[QR_URL]], opened)
-        check("the terminal shows the QR code and where the QR page is", output().count(QR_START) > 10 and QR_URL in output())
+        check("the terminal shows the same QR code and where the QR page is", len(picture) > 20
+              and terminal_squares()[:len(picture)] == picture and QR_URL in output())
         check("other devices can't reach the QR page", is_open("127.0.0.1", 8766) and not is_open(address[2], 8766)
               and is_open(address[2], 8765))
         second = start("--dry-run")

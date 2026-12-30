@@ -38,3 +38,11 @@ func TestClosedDevicePrintsNothing(t *testing.T) {
 		t.Errorf("printed %q, error %v", out, err)
 	}
 }
+
+func TestOnlyKnownNamesAreButtons(t *testing.T) {
+	for name, want := range map[string]bool{"l": true, "backspace": true, "x": false, "": false} {
+		if got := IsButton(name); got != want {
+			t.Errorf("IsButton(%q) is %v, want %v", name, got, want)
+		}
+	}
+}
