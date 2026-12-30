@@ -27,7 +27,7 @@ curl -fL -o deck-remote https://github.com/merlinsbeard/deck-remote/releases/lat
 chmod +x deck-remote
 ```
 
-The same two commands get a newer version. If Deck Remote is running in the terminal, stop it with Ctrl+C first. After an update, close the page on your phone before you scan the code or open the address again, or it keeps running the old version.
+The same two commands get a newer version. If Deck Remote is running, stop it with Ctrl+C first. After an update, close the page on your phone before you scan the code or open the address again, or it keeps running the old version.
 
 You can also build it yourself, with Go 1.22 or later. The first build downloads one small library, so it needs the internet.
 
@@ -52,41 +52,17 @@ Without a camera, open the address shown next to the QR code and enter the PIN.
 
 The terminal prints a line for each thing the phone does, such as `21:04:10  left click`. Typing shows only as a number of characters, never the text.
 
-Press Ctrl+C to stop. Nothing keeps running.
+Press Ctrl+C to stop. The phone loses its connection, and nothing keeps running.
 
-## Run it all the time
-
-To have Deck Remote always on, also after a reboot, install it:
-
-```sh
-./deck-remote install
-```
-
-It prints an address and a six-digit PIN to enter on your phone. Everything is installed in your home folder, so SteamOS stays read-only. To update, get the new version and run `./deck-remote install` again.
-
-If you run `./deck-remote` while it is installed, the installed one stops, and stays off until the next reboot. To start it sooner, run `systemctl --user start deck-remote`.
-
-## Commands
-
-| Command | What it does |
-|---|---|
-| `./deck-remote` | Start now and show a QR code to scan, Ctrl+C stops it |
-| `./deck-remote install` | Install and start, or update an existing install and keep the PIN. Also starts by itself after a reboot |
-| `./deck-remote info` | Show the address and PIN again |
-| `./deck-remote new-pin` | Make a new PIN. If `./deck-remote` is running, stop it and start it again to use the new PIN |
-| `./deck-remote uninstall` | Remove everything |
-| `./deck-remote run` | What the installed service runs: no QR code, no action log |
-| `./deck-remote help` | Show the help |
-
-Add `--dry-run` to the first one or to `run` to print mouse and keyboard events instead of sending them. Media and volume buttons still work for real, and the first one still stops an installed Deck Remote.
+Each start makes a new PIN, so scan the new QR code every time. It saves nothing on the Deck.
 
 ## Troubleshooting
 
 - **The phone can't open the page:** the Deck's firewall may be blocking it. Run `sudo firewall-cmd --permanent --add-port=8765/tcp && sudo firewall-cmd --reload`.
-- **The address stopped working:** the Deck's IP address may have changed. Stop `./deck-remote` and start it again for a new QR code. If you installed it, run `./deck-remote info`. Reserving the address in your router prevents this.
+- **The address stopped working:** the Deck's IP address may have changed. Stop `./deck-remote` and start it again for a new QR code. Reserving the address in your router prevents this.
 - **The cursor stutters:** turn off Wi-Fi power management in the Deck's Developer settings, and use 5 GHz.
 - **It says the address is already in use:** another copy is running. Stop that one first.
-- **Anything else:** errors show in the terminal. For the installed one, read the logs with `journalctl --user -u deck-remote -f`.
+- **Anything else:** errors show in the terminal.
 
 Typing covers English letters, numbers and symbols, and expects a US keyboard layout on the Deck.
 
@@ -101,10 +77,12 @@ pip install playwright && playwright install chromium
 go build -o deck-remote . && python3 e2e/run.py
 ```
 
+`./deck-remote --dry-run` prints mouse and keyboard events instead of sending them. Media and volume buttons still work for real.
+
 The browser test drives the real binary in dry-run mode, so it needs a network connection and ports 8765 and 8766 free, but not a Steam Deck.
 
 Each pull request is checked by GitHub Actions. Each merge that changes `src/` publishes a new release.
 
-[HANDOVER.md](HANDOVER.md) covers the design, the message format, the settings to tune, how releases are made and the optional HTTPS patch.
+[HANDOVER.md](HANDOVER.md) covers the design, the message format, the settings to tune and how releases are made.
 
 [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt) has the licences of Go and of the QR code library.

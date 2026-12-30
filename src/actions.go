@@ -45,7 +45,7 @@ func newActionLog(out io.Writer) *actionLog {
 }
 
 func (l *actionLog) say(text string) {
-	if l == nil || text == "" {
+	if text == "" {
 		return
 	}
 	l.mu.Lock()
@@ -55,7 +55,7 @@ func (l *actionLog) say(text string) {
 }
 
 func (l *actionLog) add(kind string, n int) {
-	if l == nil || n == 0 {
+	if n == 0 {
 		return
 	}
 	l.mu.Lock()
@@ -80,9 +80,6 @@ func (l *actionLog) add(kind string, n int) {
 }
 
 func (l *actionLog) flush() {
-	if l == nil {
-		return
-	}
 	l.mu.Lock()
 	l.endBurst()
 	l.mu.Unlock()

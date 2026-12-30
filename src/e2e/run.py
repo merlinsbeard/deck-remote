@@ -17,12 +17,10 @@ TMP = Path(tempfile.mkdtemp(prefix="deck-remote-"))
 URL = "http://127.0.0.1:8765/"
 QR_URL = "http://localhost:8766"
 QR_START = "\x1b[38;5;16;48;5;231m"
-env = dict(os.environ, HOME=str(TMP), E2E_DIR=str(TMP), PATH=f"{HERE / 'bin'}:{os.environ['PATH']}")
-for name in ("xdg-open", "systemctl"):
-    assert shutil.which(name, path=env["PATH"]) == str(HERE / "bin" / name), f"the stand-in for {name} isn't used"
-UNIT = TMP / ".config/systemd/user/deck-remote.service"
-UNIT.parent.mkdir(parents=True)
-UNIT.touch()
+HOME = TMP / "home"
+HOME.mkdir()
+env = dict(os.environ, HOME=str(HOME), E2E_DIR=str(TMP), PATH=f"{HERE / 'bin'}:{os.environ['PATH']}")
+assert shutil.which("xdg-open", path=env["PATH"]) == str(HERE / "bin/xdg-open"), "the stand-in for xdg-open isn't used"
 log = open(TMP / "log", "w")
 started = []
 
@@ -47,6 +45,14 @@ def start(*args):
         time.sleep(0.1)
     time.sleep(0.3)
     return process
+
+
+def shown_pin():
+    return re.findall(r"PIN:\s+(\d{6})", output())[-1]
+
+
+def not_the_pin():
+    return "000000" if pin != "000000" else "111111"
 
 
 def ctrl_c(process):
@@ -97,15 +103,15 @@ def typed(got):
             text += ("!" if c == "1" else c.upper()) if shift else c
     return text
 
-service = start("run", "--dry-run")
-(TMP / "service").write_text(str(service.pid))
-server = start("--dry-run")
 try:
-    check("a session takes over from a running service", server.poll() is None and "PIN:" in output())
-    check("the service exits with 0 when systemd stops it", service.poll() == 0, service.poll())
-    pin = re.search(r"PIN:\s+(\d{6})", output())[1]
+    unknown = start("install")
+    check("an unknown command prints the help and starts nothing", unknown.poll() == 0
+          and "./deck-remote --dry-run" in output() and "PIN:" not in output()
+          and not is_open("127.0.0.1", 8765) and not is_open("127.0.0.1", 8766), output())
+    server = start("--dry-run")
+    pin = shown_pin()
     address = re.search(r"open:\s+(http://([\d.]+):8765)", output())
-    wrong = "000000" if pin != "000000" else "111111"
+    wrong = not_the_pin()
     with sync_playwright() as p:
         browser = p.chromium.launch()
         phone = dict(viewport={"width": 390, "height": 760}, has_touch=True, is_mobile=True, device_scale_factor=2)
@@ -167,12 +173,9 @@ try:
         check("the terminal shows the QR code", output().count(QR_START) > 10)
         check("other devices can't reach the QR page", is_open("127.0.0.1", 8766) and not is_open(address[2], 8766)
               and is_open(address[2], 8765))
-        check("an installed service is stopped", recorded("systemctl") == ["--user stop deck-remote.service"],
-              recorded("systemctl"))
         second = start("--dry-run")
-        check("a second session fails and touches nothing", second.poll() == 1 and server.poll() is None
-              and len(recorded("systemctl")) == 1 and len(recorded("browser")) == 1 and is_open("127.0.0.1", 8765),
-              (second.poll(), recorded("systemctl"), recorded("browser")))
+        check("a second copy fails and touches nothing", second.poll() == 1 and server.poll() is None
+              and len(recorded("browser")) == 1 and is_open("127.0.0.1", 8765), (second.poll(), recorded("browser")))
 
         context = browser.new_context(**phone)
         page = context.new_page()
@@ -416,24 +419,21 @@ try:
         check("Ctrl+C leaves the browser open", "sleep 600" in alive, alive)
         touch("touchEnd")
 
-        before = len(output())
-        server = start("run", "--dry-run")
-        page.wait_for_selector("body.online")
-        touch("touchStart", (150, 250))
-        touch("touchEnd")
-        page.wait_for_timeout(400)
-        said = output()[before:]
-        check("the service's command has no QR code, action lines or QR page",
-              events(said) == [(KEY, LEFT, 1), (KEY, LEFT, 0)] and QR_START not in said and not action_lines(said)
-              and not is_open("127.0.0.1", 8766) and len(recorded("browser")) == 1, said)
-        check("and doesn't stop the service", len(recorded("systemctl")) == 1, recorded("systemctl"))
-        ctrl_c(server)
+        check("Ctrl+C disconnects the phone", not page.evaluate("document.body.classList.contains('online')"))
 
-        UNIT.unlink()
         server = start("--dry-run")
-        check("without an installed service, systemctl isn't called", server.poll() is None
-              and is_open("127.0.0.1", 8766) and len(recorded("systemctl")) == 1, recorded("systemctl"))
-        page.wait_for_selector("body.online")
+        if server.poll() is None and shown_pin() == pin:
+            ctrl_c(server)
+            server = start("--dry-run")
+        pin = shown_pin()
+        wrong = not_the_pin()
+        with contextlib.suppress(PlaywrightTimeout):
+            page.wait_for_selector("#login", timeout=10000)
+        check("after a restart, an open page is refused with its old PIN and asks for the new one",
+              page.is_visible("#login") and "didn't match" in page.inner_text("#loginmsg")
+              and page.evaluate("localStorage.getItem('pin')") is None, page.inner_text("body"))
+        page.goto(URL + "#" + pin)
+        check("and scanning the new code connects it with nothing typed", signed_in_without_a_trace(page))
         page.evaluate("localStorage.clear()")
         page.reload()
         for _ in range(6):
@@ -446,6 +446,7 @@ try:
         ["curl", "-si", "-H", "Origin: http://other.example", "-H", "Connection: Upgrade", "-H", "Upgrade: websocket",
          "-H", "Sec-WebSocket-Key: eA==", URL + "ws"], capture_output=True, text=True).stdout
     check("other websites can't connect", " 403 " in reply.split("\n")[0], reply)
+    check("nothing is written to the home folder", not list(HOME.rglob("*")), list(HOME.rglob("*")))
 finally:
     for process in started:
         process.kill()

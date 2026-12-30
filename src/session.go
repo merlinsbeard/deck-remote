@@ -7,7 +7,6 @@ import (
 	"html/template"
 	"net"
 	"net/http"
-	"os"
 	"os/exec"
 	"strings"
 	"syscall"
@@ -22,11 +21,7 @@ var qrPort = "8766"
 
 var qrTemplate = template.Must(template.New("qr").Parse(qrHTML))
 
-func serveQRPage(pin string, failed chan<- error) (*qr.Code, error) {
-	url, err := remoteURL()
-	if err != nil {
-		return nil, err
-	}
+func serveQRPage(url, pin string, failed chan<- error) (*qr.Code, error) {
 	code, err := qr.Encode(url+"/#"+pin, qr.L)
 	if err != nil {
 		return nil, err
@@ -37,13 +32,6 @@ func serveQRPage(pin string, failed chan<- error) (*qr.Code, error) {
 	}
 	go func() { failed <- serve(listener, qrPage(url, pin, code)) }()
 	return code, nil
-}
-
-func stopService() error {
-	if _, err := os.Stat(unitPath); err != nil {
-		return nil
-	}
-	return systemctl("stop", "deck-remote.service")
 }
 
 func terminalQR(code *qr.Code) string {

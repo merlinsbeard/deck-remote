@@ -3,8 +3,6 @@ package main
 import (
 	"bytes"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -29,7 +27,11 @@ func change(t *testing.T, variable *string, value string) {
 func TestQRCodeHoldsAddressAndPIN(t *testing.T) {
 	change(t, &probeAddress, "127.0.0.1:9")
 	change(t, &qrPort, "0")
-	code, err := serveQRPage("123456", make(chan error, 1))
+	url, err := remoteURL()
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := serveQRPage(url, "123456", make(chan error, 1))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,26 +44,10 @@ func TestQRCodeHoldsAddressAndPIN(t *testing.T) {
 	}
 }
 
-func TestWithoutWiFiOnlyASessionFails(t *testing.T) {
-	dir := t.TempDir()
+func TestWithoutWiFiItDoesNotStart(t *testing.T) {
 	change(t, &probeAddress, "")
-	change(t, &pinPath, filepath.Join(dir, "pin"))
-	change(t, &unitPath, filepath.Join(dir, "unit"))
-	called := filepath.Join(dir, "called")
-	for path, text := range map[string]string{unitPath: "", filepath.Join(dir, "systemctl"): "#!/bin/sh\ntouch '" + called + "'\n"} {
-		if err := os.WriteFile(path, []byte(text), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
-	if err := run(true); err == nil || !strings.Contains(err.Error(), "Wi-Fi") {
-		t.Errorf("a session returned %v, want the Wi-Fi error", err)
-	}
-	if _, err := os.Stat(called); err == nil {
-		t.Error("a session without Wi-Fi called systemctl")
-	}
-	if err := printInfo(); err != nil {
-		t.Errorf("printInfo returned %v", err)
+	if err := run(); err == nil || !strings.Contains(err.Error(), "Wi-Fi") {
+		t.Errorf("run returned %v, want the Wi-Fi error", err)
 	}
 }
 

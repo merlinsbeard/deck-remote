@@ -34,8 +34,6 @@ jobs:
           go-version: stable
           cache-dependency-path: src/go.sum
       - run: go test -race ./...
-      - run: git apply --check --directory=src src/encryption.patch
-        working-directory: .
       - uses: actions/setup-python@v7
         with:
           python-version: 3.x

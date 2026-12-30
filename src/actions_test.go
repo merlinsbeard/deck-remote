@@ -92,22 +92,6 @@ func TestTabAndBackspaceButtonsCountAsTyping(t *testing.T) {
 	}
 }
 
-func TestNoActionLogForTheService(t *testing.T) {
-	in, read := capture(t)
-	s := newServer(in, "123456")
-	if s.actions != nil {
-		t.Error("the service has an action log")
-	}
-	c := &client{held: map[string]bool{}}
-	for _, message := range []string{"m 5 0", "b tab 1", "b l 1"} {
-		s.handle(c, strings.Fields(message))
-	}
-	s.actions.flush()
-	if got, want := read(), []int32{5, 10001, 10001}; !slices.Equal(got, want) {
-		t.Errorf("got events %v, want %v", got, want)
-	}
-}
-
 func TestEachMessageHasItsLine(t *testing.T) {
 	for message, want := range map[string]string{
 		"c l": "left click", "c r": "right click",
