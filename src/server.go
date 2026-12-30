@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 //go:embed page.html
@@ -32,6 +33,7 @@ type server struct {
 	text    chan string
 	mu      sync.Mutex
 	clients map[*client]bool
+	actions *actionLog
 
 	failures    int
 	lockedUntil time.Time
@@ -163,6 +165,7 @@ func (s *server) websocket(w http.ResponseWriter, r *http.Request) {
 		if typed, ok := strings.CutPrefix(text, "t "); ok {
 			select {
 			case s.text <- typed:
+				s.actions.add(typing, utf8.RuneCountInString(typed))
 			default:
 			}
 			continue
@@ -191,20 +194,30 @@ func (s *server) handle(c *client, msg []string) {
 	if len(msg) == 2 {
 		switch kind, arg := msg[0], msg[1]; {
 		case kind == "c" && buttons[arg] != 0:
+			s.actions.say(actionNames["c "+arg])
 			go func() {
 				s.in.button(arg, true)
 				time.Sleep(30 * time.Millisecond)
 				s.in.button(arg, false)
 			}()
 		case kind == "k" && mediaKeys[arg] != 0, kind == "v" && volumeKeys[arg] != 0:
+			s.actions.say(actionNames[kind+" "+arg])
 			s.enqueue(kind, arg)
 		case kind == "z":
 			if n, err := strconv.Atoi(arg); err == nil {
+				s.actions.add("zoomed", 1)
 				s.in.zoom(int32(max(-10, min(10, n))))
 			}
 		}
 	} else if len(msg) == 3 {
 		if msg[0] == "b" && buttons[msg[1]] != 0 {
+			switch {
+			case msg[2] != "1":
+			case msg[1] == "tab" || msg[1] == "backspace":
+				s.actions.add(typing, 1)
+			default:
+				s.actions.say(actionNames["b "+msg[1]])
+			}
 			c.held[msg[1]] = msg[2] == "1"
 			s.in.button(msg[1], msg[2] == "1")
 			return
@@ -217,8 +230,10 @@ func (s *server) handle(c *client, msg []string) {
 		dx, dy := int32(max(-2000, min(2000, x))), int32(max(-2000, min(2000, y)))
 		switch msg[0] {
 		case "m":
+			s.actions.add("moved the cursor", 1)
 			s.in.move(dx, dy)
 		case "s":
+			s.actions.add("scrolled", 1)
 			s.in.scroll(dx, dy)
 		}
 	}
