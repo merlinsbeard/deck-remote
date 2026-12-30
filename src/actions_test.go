@@ -137,6 +137,7 @@ func TestPausedTerminalBlocksNothing(t *testing.T) {
 		defer close(done)
 		c := &client{held: map[string]bool{}}
 		s.handle(c, []string{"b", "l", "1"})
+		s.actions.flush()
 		for range 2 * cap(s.actions.lines) {
 			s.handle(c, []string{"b", "esc", "1"})
 		}
