@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"html/template"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -17,7 +18,26 @@ import (
 //go:embed qr.html
 var qrHTML string
 
+var qrPort = "8766"
+
 var qrTemplate = template.Must(template.New("qr").Parse(qrHTML))
+
+func serveQRPage(pin string, failed chan<- error) (*qr.Code, error) {
+	url, err := remoteURL()
+	if err != nil {
+		return nil, err
+	}
+	code, err := qr.Encode(url+"/#"+pin, qr.L)
+	if err != nil {
+		return nil, err
+	}
+	listener, err := net.Listen("tcp4", "127.0.0.1:"+qrPort)
+	if err != nil {
+		return nil, err
+	}
+	go func() { failed <- serve(listener, qrPage(url, pin, code)) }()
+	return code, nil
+}
 
 func stopService() error {
 	if _, err := os.Stat(unitPath); err != nil {

@@ -20,9 +20,8 @@ import (
 )
 
 const (
-	port   = "8765"
-	qrPort = "8766"
-	usage  = `Deck Remote: use your phone as a mouse and media remote.
+	port  = "8765"
+	usage = `Deck Remote: use your phone as a mouse and media remote.
 
   ./deck-remote              start now and show a QR code to scan, Ctrl+C stops it
   ./deck-remote install      install and start (also starts by itself after a reboot)
@@ -32,7 +31,9 @@ const (
   ./deck-remote run          what the installed service runs: no QR code, no action log
   ./deck-remote help         show this help
 
-  Add --dry-run to the first one or to run, to only print events.
+  Add --dry-run to the first one or to run, to print mouse and keyboard events
+  instead of sending them. Starting without a command still stops an installed
+  Deck Remote.
 `
 	unit = `[Unit]
 Description=Deck Remote (phone mouse and media control)
@@ -53,6 +54,8 @@ var (
 	appPath  = filepath.Join(home, ".local/share/deck-remote/deck-remote")
 	pinPath  = filepath.Join(home, ".config/deck-remote/pin")
 	unitPath = filepath.Join(home, ".config/systemd/user/deck-remote.service")
+
+	probeAddress = "192.0.2.1:9"
 )
 
 func main() {
@@ -76,7 +79,9 @@ func main() {
 	case "new-pin":
 		if err = os.Remove(pinPath); err == nil || errors.Is(err, os.ErrNotExist) {
 			_ = systemctl("try-restart", "deck-remote.service")
-			err = printInfo()
+			if err = printInfo(); err == nil {
+				fmt.Print("  If ./deck-remote is running, stop it and start it again to use the new PIN.\n\n")
+			}
 		}
 	case "run":
 		err = run(false)
@@ -100,26 +105,14 @@ func run(session bool) error {
 	if err != nil {
 		return err
 	}
-	var url string
-	if session {
-		if url, err = remoteURL(); err != nil {
-			return err
-		}
-	}
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
 	failed := make(chan error, 2)
 	var code *qr.Code
 	if session {
-		if code, err = qr.Encode(url+"/#"+pin, qr.L); err != nil {
+		if code, err = serveQRPage(pin, failed); err != nil {
 			return err
 		}
-		qrListener, err := net.Listen("tcp4", "127.0.0.1:"+qrPort)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = qrListener.Close() }()
-		go func() { failed <- serve(qrListener, qrPage(url, pin, code)) }()
 	}
 	in, err := newInput(dryRun())
 	if err != nil {
@@ -137,7 +130,7 @@ func run(session bool) error {
 	}
 	s := newServer(in, pin)
 	if session {
-		s.actions = &actionLog{out: os.Stdout}
+		s.actions = newActionLog(os.Stdout)
 		fmt.Print("\n", terminalQR(code))
 	}
 	go func() { failed <- serve(listener, s.routes()) }()
@@ -179,7 +172,7 @@ func loadPIN() (string, error) {
 }
 
 func remoteURL() (string, error) {
-	conn, err := net.Dial("udp4", "192.0.2.1:9")
+	conn, err := net.Dial("udp4", probeAddress)
 	if err != nil {
 		return "", errors.New("the Deck isn't on Wi-Fi yet. Connect it, then try again")
 	}

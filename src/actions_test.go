@@ -27,7 +27,7 @@ func withoutTime(t *testing.T, line string) string {
 
 func serverWithoutWorkers(out io.Writer) *server {
 	in := &input{mouse: &device{"m", -1}, keys: &device{"k", -1}}
-	return &server{in: newSmoother(in), pin: "123456", actions: &actionLog{out: out},
+	return &server{in: newSmoother(in), pin: "123456", actions: newActionLog(out),
 		jobs: make(chan [2]string, 20), text: make(chan string, 6), clients: map[*client]bool{}}
 }
 
@@ -50,8 +50,8 @@ func logged(t *testing.T, messages ...string) []string {
 }
 
 func TestActionsAreLoggedOncePerBurst(t *testing.T) {
-	got := logged(t, strings.Split(strings.Repeat("m 3 4,", 20)+"c l", ",")...)
-	if want := []string{"moved the cursor", "left click"}; !slices.Equal(got, want) {
+	got := logged(t, strings.Split(strings.Repeat("m 3 4,", 20)+"c l,z 1,z 1,s 0 1,s 0 1", ",")...)
+	if want := []string{"moved the cursor", "left click", "zoomed", "scrolled"}; !slices.Equal(got, want) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
@@ -124,10 +124,39 @@ func TestEachMessageHasItsLine(t *testing.T) {
 	}
 }
 
+type pausedTerminal struct{}
+
+func (pausedTerminal) Write([]byte) (int, error) { select {} }
+
+func TestPausedTerminalBlocksNothing(t *testing.T) {
+	in, read := capture(t)
+	s := newServer(in, "123456")
+	s.actions = newActionLog(pausedTerminal{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		c := &client{held: map[string]bool{}}
+		s.handle(c, []string{"b", "l", "1"})
+		for range 2 * cap(s.actions.lines) {
+			s.handle(c, []string{"b", "esc", "1"})
+		}
+		s.handle(c, []string{"b", "l", "0"})
+		s.actions.flush()
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a paused terminal holds up the phone")
+	}
+	if got := read(); got[len(got)-1] != 10000 {
+		t.Errorf("the last event is %d, want the button released", got[len(got)-1])
+	}
+}
+
 func TestPauseEndsABurst(t *testing.T) {
 	r, w := io.Pipe()
 	defer time.AfterFunc(10*time.Second, func() { _ = w.Close() }).Stop()
-	l := &actionLog{out: w}
+	l := newActionLog(w)
 	l.add("scrolled", 1)
 	time.Sleep(burstPause / 2)
 	l.add("scrolled", 1)

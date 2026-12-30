@@ -97,8 +97,12 @@ def typed(got):
             text += ("!" if c == "1" else c.upper()) if shift else c
     return text
 
+service = start("run", "--dry-run")
+(TMP / "service").write_text(str(service.pid))
 server = start("--dry-run")
 try:
+    check("a session takes over from a running service", server.poll() is None and "PIN:" in output())
+    check("the service exits with 0 when systemd stops it", service.poll() == 0, service.poll())
     pin = re.search(r"PIN:\s+(\d{6})", output())[1]
     address = re.search(r"open:\s+(http://([\d.]+):8765)", output())
     wrong = "000000" if pin != "000000" else "111111"
@@ -131,6 +135,12 @@ try:
         tab.goto(URL + "#" + pin)
         check("a scanned PIN wins over a wrong stored one", signed_in_without_a_trace(tab)
               and tab.evaluate("localStorage.getItem('pin')") == pin)
+        tab.goto("about:blank")
+        tab.goto(URL + "#" + wrong)
+        tab.wait_for_selector("#login")
+        refused = "didn't match" in tab.inner_text("#loginmsg")
+        tab.reload()
+        check("a wrong scanned PIN is refused and keeps the stored one", refused and signed_in_without_a_trace(tab))
         tab.evaluate("localStorage.clear()")
         tab.goto("about:blank")
         tab.goto(URL)
@@ -388,11 +398,18 @@ try:
         touch("touchStart", left)
         page.wait_for_timeout(100)
         held = events(output()[before:])
+        touch("touchStart", left, (200, 250))
+        for i in range(1, 5):
+            touch("touchMove", left, (200 + i * 10, 250))
+            page.wait_for_timeout(16)
+        page.wait_for_timeout(100)
         code = ctrl_c(server)
         time.sleep(0.3)
         got = events(output()[before:])
         check("Ctrl+C releases a held button and exits with 0", held == [(KEY, LEFT, 1)] and (KEY, LEFT, 0) in got
               and code == 0, (code, got))
+        check("Ctrl+C prints the line of an unfinished drag",
+              action_lines(output()[before:]) == ["left button", "moved the cursor"], action_lines(output()[before:]))
         check("Ctrl+C frees both ports", not is_open("127.0.0.1", 8765) and not is_open("127.0.0.1", 8766))
         alive = subprocess.run(["ps", "-o", "command=", "-p", recorded("browser")[0].split()[0]],
                                capture_output=True, text=True).stdout

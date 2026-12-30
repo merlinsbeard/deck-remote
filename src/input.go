@@ -30,7 +30,10 @@ var (
 	volumeKeys = map[string]uint16{"up": 115, "down": 114, "mute": 113}
 )
 
-const keyCtrl = 29
+const (
+	keyCtrl  = 29
+	closedFD = -2
+)
 
 type event struct {
 	kind, code uint16
@@ -94,6 +97,9 @@ func newDevice(name string, product uint16, keys, rels []uint16, dryRun bool) (*
 }
 
 func (d *device) emit(events ...event) {
+	if d.fd == closedFD {
+		return
+	}
 	if d.fd < 0 {
 		fmt.Printf("[%s] %v\n", d.name, events)
 		return
@@ -110,8 +116,8 @@ func (d *device) close() {
 	if d.fd >= 0 {
 		_ = ioctl(d.fd, uiDevDestroy, 0)
 		_ = syscall.Close(d.fd)
-		d.fd = -1
 	}
+	d.fd = closedFD
 }
 
 type input struct {

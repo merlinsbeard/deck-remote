@@ -1,5 +1,5 @@
 diff --git a/actions_test.go b/actions_test.go
-index ec5ea3b..899ac63 100644
+index cc9273f..e8332f4 100644
 --- a/actions_test.go
 +++ b/actions_test.go
 @@ -6,6 +6,7 @@ import (
@@ -37,8 +37,17 @@ index ec5ea3b..899ac63 100644
  	if s.actions != nil {
  		t.Error("the service has an action log")
  	}
+@@ -130,7 +131,7 @@ func (pausedTerminal) Write([]byte) (int, error) { select {} }
+ 
+ func TestPausedTerminalBlocksNothing(t *testing.T) {
+ 	in, read := capture(t)
+-	s := newServer(in, "123456")
++	s := newServer(in, "123456", nil)
+ 	s.actions = newActionLog(pausedTerminal{})
+ 	done := make(chan struct{})
+ 	go func() {
 diff --git a/e2e/run.py b/e2e/run.py
-index e4341ed..43c6e93 100644
+index 4282f24..8298a69 100644
 --- a/e2e/run.py
 +++ b/e2e/run.py
 @@ -1,10 +1,12 @@
@@ -64,9 +73,9 @@ index e4341ed..43c6e93 100644
  QR_URL = "http://localhost:8766"
  QR_START = "\x1b[38;5;16;48;5;231m"
  env = dict(os.environ, HOME=str(TMP), E2E_DIR=str(TMP), PATH=f"{HERE / 'bin'}:{os.environ['PATH']}")
-@@ -100,11 +103,12 @@ def typed(got):
- server = start("--dry-run")
- try:
+@@ -104,11 +107,12 @@ try:
+     check("a session takes over from a running service", server.poll() is None and "PIN:" in output())
+     check("the service exits with 0 when systemd stops it", service.poll() == 0, service.poll())
      pin = re.search(r"PIN:\s+(\d{6})", output())[1]
 -    address = re.search(r"open:\s+(http://([\d.]+):8765)", output())
 +    address = re.search(r"open:\s+(https://([\d.]+):8765)", output())
@@ -79,7 +88,7 @@ index e4341ed..43c6e93 100644
          errors = []
  
          def signed_in_without_a_trace(tab):
-@@ -137,8 +141,22 @@ try:
+@@ -147,8 +151,22 @@ try:
          asked = tab.is_visible("#login")
          tab.goto(URL + "#" + pin)
          check("scanning works in a tab that already asks for the PIN", asked and signed_in_without_a_trace(tab))
@@ -102,7 +111,7 @@ index e4341ed..43c6e93 100644
          fits = "document.documentElement.scrollWidth <= innerWidth"
          for width, height in ((1280, 800), (390, 760)):
              for scheme in ("dark", "light"):
-@@ -174,6 +192,10 @@ try:
+@@ -184,6 +202,10 @@ try:
              page.wait_for_timeout(300)
  
          page.goto(URL)
@@ -113,7 +122,7 @@ index e4341ed..43c6e93 100644
          login(wrong)
          check("wrong PIN is refused", "didn't match" in page.inner_text("#loginmsg"))
          login(pin)
-@@ -425,9 +447,25 @@ try:
+@@ -442,9 +464,25 @@ try:
          check("no page errors", not errors, errors)
          browser.close()
  
@@ -143,7 +152,7 @@ index e4341ed..43c6e93 100644
  finally:
      for process in started:
 diff --git a/main.go b/main.go
-index 2056072..45f5fe1 100644
+index 79f67cd..c27118a 100644
 --- a/main.go
 +++ b/main.go
 @@ -4,6 +4,8 @@ import (
@@ -155,22 +164,22 @@ index 2056072..45f5fe1 100644
  	"math/big"
  	"net"
  	"net/http"
-@@ -52,6 +54,7 @@ var (
+@@ -53,6 +55,7 @@ var (
  	home, _  = os.UserHomeDir()
  	appPath  = filepath.Join(home, ".local/share/deck-remote/deck-remote")
  	pinPath  = filepath.Join(home, ".config/deck-remote/pin")
 +	certs    = &certStore{dir: filepath.Join(home, ".config/deck-remote/certs")}
  	unitPath = filepath.Join(home, ".config/systemd/user/deck-remote.service")
- )
  
-@@ -135,12 +138,12 @@ func run(session bool) error {
+ 	probeAddress = "192.0.2.1:9"
+@@ -128,12 +131,12 @@ func run(session bool) error {
  	if err != nil {
  		return err
  	}
 -	s := newServer(in, pin)
 +	s := newServer(in, pin, certs)
  	if session {
- 		s.actions = &actionLog{out: os.Stdout}
+ 		s.actions = newActionLog(os.Stdout)
  		fmt.Print("\n", terminalQR(code))
  	}
 -	go func() { failed <- serve(listener, s.routes()) }()
@@ -178,7 +187,7 @@ index 2056072..45f5fe1 100644
  	if err := printInfo(); err != nil {
  		return err
  	}
-@@ -157,7 +160,8 @@ func run(session bool) error {
+@@ -150,7 +153,8 @@ func run(session bool) error {
  }
  
  func serve(listener net.Listener, handler http.Handler) error {
@@ -188,13 +197,13 @@ index 2056072..45f5fe1 100644
  	return web.Serve(listener)
  }
  
-@@ -178,13 +182,21 @@ func loadPIN() (string, error) {
+@@ -171,13 +175,21 @@ func loadPIN() (string, error) {
  	return pin, os.WriteFile(pinPath, []byte(pin+"\n"), 0o600)
  }
  
 -func remoteURL() (string, error) {
 +func wifiIP() (net.IP, error) {
- 	conn, err := net.Dial("udp4", "192.0.2.1:9")
+ 	conn, err := net.Dial("udp4", probeAddress)
  	if err != nil {
 -		return "", errors.New("the Deck isn't on Wi-Fi yet. Connect it, then try again")
 +		return nil, errors.New("the Deck isn't on Wi-Fi yet. Connect it, then try again")
@@ -213,20 +222,11 @@ index 2056072..45f5fe1 100644
  }
  
  func printInfo() error {
-@@ -192,12 +204,22 @@ func printInfo() error {
- 	if err != nil {
- 		return err
- 	}
--	if url, err := remoteURL(); err == nil {
--		fmt.Printf("\n  On your phone, open:  %s\n", url)
-+	ip, err := wifiIP()
-+	if err == nil {
-+		fmt.Printf("\n  On your phone, open:  https://%s:%s\n", ip, port)
- 	} else {
+@@ -191,6 +203,15 @@ func printInfo() error {
  		fmt.Println("\n  The Deck isn't on Wi-Fi yet. Connect it, then run: ./deck-remote info")
  	}
  	fmt.Printf("  PIN:                  %s\n\n", pin)
-+	if ip != nil {
++	if ip, err := wifiIP(); err == nil {
 +		cert, err := certs.forIP(ip)
 +		if err != nil {
 +			return err
@@ -238,7 +238,7 @@ index 2056072..45f5fe1 100644
  	return nil
  }
  
-@@ -264,7 +286,8 @@ func uninstall() error {
+@@ -257,7 +278,8 @@ func uninstall() error {
  		}
  	}
  	_ = systemctl("daemon-reload")
@@ -249,7 +249,7 @@ index 2056072..45f5fe1 100644
  	return nil
  }
 diff --git a/page.html b/page.html
-index dd8b553..fb35c8b 100644
+index ef23085..139e1dd 100644
 --- a/page.html
 +++ b/page.html
 @@ -97,9 +97,10 @@ svg { width: 30px; height: 30px; fill: currentColor; display: block; margin: aut
@@ -387,6 +387,19 @@ index 804d965..1dd79bf 100644
 +	if r.Header.Get("Origin") != "https://"+r.Host {
  		http.Error(w, "wrong origin", http.StatusForbidden)
  		return
+ 	}
+diff --git a/session_test.go b/session_test.go
+index 14e0212..d5000fd 100644
+--- a/session_test.go
++++ b/session_test.go
+@@ -33,7 +33,7 @@ func TestQRCodeHoldsAddressAndPIN(t *testing.T) {
+ 	if err != nil {
+ 		t.Fatal(err)
+ 	}
+-	want, err := qr.Encode("http://127.0.0.1:8765/#123456", qr.L)
++	want, err := qr.Encode("https://127.0.0.1:8765/#123456", qr.L)
+ 	if err != nil {
+ 		t.Fatal(err)
  	}
 diff --git a/tls.go b/tls.go
 new file mode 100644

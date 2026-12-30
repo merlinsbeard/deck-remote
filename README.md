@@ -73,7 +73,7 @@ If you run `./deck-remote` while it is installed, the installed one stops, and s
 | `./deck-remote` | Start now and show a QR code to scan, Ctrl+C stops it |
 | `./deck-remote install` | Install and start, or update an existing install and keep the PIN. Also starts by itself after a reboot |
 | `./deck-remote info` | Show the address and PIN again |
-| `./deck-remote new-pin` | Make a new PIN. If you started Deck Remote in a terminal, start it again to use the new PIN |
+| `./deck-remote new-pin` | Make a new PIN. If `./deck-remote` is running, stop it and start it again to use the new PIN |
 | `./deck-remote uninstall` | Remove everything |
 | `./deck-remote run` | What the installed service runs: no QR code, no action log |
 | `./deck-remote help` | Show the help |

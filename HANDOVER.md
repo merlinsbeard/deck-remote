@@ -153,8 +153,8 @@ What a session prints:
 | `ZOOM` | `page.html` | 0.14 | Lower zooms faster |
 | `smoothing` | `smooth.go` | 14 ms | Higher is smoother but lags more |
 | `volumeStep` | `media.go` | 5 | Percent per press |
-| `port` | `main.go` | 8765 | Also change the firewall rule, `README.md` and `e2e/run.py` |
-| `qrPort` | `main.go` | 8766 | Also change `README.md`, `session_test.go` and `e2e/run.py` |
+| `port` | `main.go` | 8765 | Also change the firewall rule, `README.md`, `session_test.go`, `e2e/run.py` and `e2e/bin/systemctl` |
+| `qrPort` | `session.go` | 8766 | Also change `README.md`, `session_test.go` and `e2e/run.py` |
 | `burstPause` | `actions.go` | 1 s | A pause this long ends a burst in the session's log |
 
 ## Decisions, and why
@@ -190,11 +190,13 @@ What a session prints:
 - Keep the invisible mark at the start of the text field. Without it, Backspace does nothing when the field is empty.
 - Clear the text field after any click or key button. The Deck's cursor may have moved, and a late autocorrect would delete the wrong text.
 - Never log what is typed. A session's log only counts the characters. Only `--dry-run` prints key events.
-- Keep the start order in `run`: address, signals, port 8766, input devices, stop the service, port 8765, then the QR code, the address and PIN, and the browser. A failure before the service is stopped leaves it running, and a second session fails on port 8766 without touching anything.
+- Keep the start order in `run`: signals, address, port 8766, input devices, stop the service, port 8765, then the QR code, the address and PIN, and the browser. A failure before the service is stopped leaves it running, and a second session fails on port 8766 without touching anything.
 - Keep the stop order: release every button, print the open burst, return.
 - Keep the QR page on `127.0.0.1`, and keep its `Host` check. Without the check, a website open on the Deck could point its own name at 127.0.0.1 and read the PIN.
 - Keep `Cache-Control: no-store` and `X-Frame-Options: DENY` on the QR page, so the PIN isn't stored and other websites can't show the page inside theirs.
 - Remove the PIN from the phone's address bar as soon as the page has read it (`pinFromAddress`).
+- When a PIN is refused, erase the stored one only if it is the refused one. Another website can open the page with a wrong PIN after the `#`, and that must not wipe a good stored PIN.
+- The action log may drop lines, but must never hold up the phone. Ctrl+S pauses a terminal, and anything that prints to it then waits. When the log waited too, a held button was never released.
 - Refuse root when there is no command too. Otherwise root could end up owning the PIN file.
 - Without Wi-Fi, only a session fails. The service, `install`, `info` and `new-pin` must keep working, so `printInfo` doesn't treat it as an error.
 - Keep keys 1 to 31 registered on the virtual keyboard. Without all of them, Linux doesn't class it as a full keyboard.
@@ -206,7 +208,7 @@ The code has no comments, so the reasons live here.
 
 **Input (`input.go`)**
 
-- `device.fd` is -1 in a dry run.
+- `device.fd` is -1 in a dry run, and `closedFD` (-2) after `close`. Then `emit` does nothing. Text can still be on its way when the program stops, and treating a closed device as a dry run would print its key codes, for the service into the system log.
 - Button codes from 0x110 are mouse buttons. Lower codes go to the keyboard device.
 - The setup struct is the kernel's `uinput_setup`, 92 bytes. Bus type 6 means "virtual".
 - Each event starts with 16 empty bytes. The kernel fills in the time.
@@ -234,7 +236,8 @@ The code has no comments, so the reasons live here.
 
 **Session (`main.go`, `session.go`)**
 
-- `signal.Notify` comes before the ports open, so an early Ctrl+C still releases everything.
+- `signal.Notify` comes first in the start order, so an early Ctrl+C still releases everything.
+- `serveQRPage` opens port 8766 and returns the QR code, which the terminal shows too. `qrPort` is a variable so that a test can use any free port.
 - `s.actions` is set before the server starts. Setting it later would be a race with the first phone.
 - `run` creates the input devices before it opens port 8765, for the service too, because both share one start order.
 - `stopService` checks that the service's file exists, not whether the service is active. A service that is waiting to restart says it isn't active, and then takes the port back.
@@ -246,6 +249,8 @@ The code has no comments, so the reasons live here.
 **Action log (`actions.go`)**
 
 - Its functions do nothing on a nil `*actionLog`, which is what the service has.
+- `print` puts each line in the channel `actionLog.lines`, and one goroutine writes them to the terminal, in order. The channel holds 100 lines. When it is full, new lines are dropped.
+- An empty line in the channel is not printed. It makes the goroutine report on `flushed` that everything before it is written. `flush` waits 200 ms for that at most, so a paused terminal can't stop the program from ending.
 - There is one open burst and one timer. Another action, or a burst of another kind, prints the open burst first, so lines stay in order.
 - Each `add` replaces `actionLog.timer`. A late old timer checks that it is still the current one before it ends the burst. No test covers this.
 - The time on a burst's line is when the burst ended.
@@ -255,9 +260,9 @@ The code has no comments, so the reasons live here.
 
 **Commands (`main.go`)**
 
-- The `net.Dial` in `remoteURL` sends nothing. It only asks which network card would be used.
+- The `net.Dial` in `remoteURL` sends nothing. It only asks which network card would be used. `probeAddress` is a variable so that a test can act as if there is no Wi-Fi.
 - `install` renames the new binary over the old one, because a running program can't be written to.
-- `new-pin` restarts the service, but doesn't change a session that is already running. The new PIN counts from the next start.
+- `new-pin` restarts the service, but doesn't change a session that is already running. The new PIN counts from the next start, and `new-pin` says so.
 - `_ =` marks an error that is ignored on purpose. The linter's `errcheck` stays on, so a new ignored error is still found. Three of them can hide a real failure: `new-pin` when the restart fails, `uninstall` when stopping the service fails, and a failed write to `/dev/uinput`.
 
 **Page (`page.html`)**
@@ -278,6 +283,10 @@ The code has no comments, so the reasons live here.
 
 - `e2e/run.py` needs a network connection, and ports 8765 and 8766 free, so stop an installed service or a session on the same machine first. It sets its own `HOME`, and stops if the stand-ins for `systemctl` and `xdg-open` aren't the ones used. It prints the folder with its screenshots at the end.
 - In the browser test, VLC is paused and Firefox is playing. The `wpctl` stand-in keeps volume and mute in `$E2E_DIR/vol`.
+- The `systemctl` stand-in really stops a running `deck-remote run --dry-run`, with the same signal systemd sends. That shows a session can take over port 8765, and that the service exits with 0.
+- `TestClosedDevicePrintsNothing` runs itself as a second process, to see everything that is printed.
+- `TestPausedTerminalBlocksNothing` uses a terminal that never finishes a write, and more actions than the log can hold.
+- `TestWithoutWiFiOnlyASessionFails` and `TestQRCodeHoldsAddressAndPIN` change `probeAddress`, so they need no network.
 - The keyboard test shrinks the visible height before the page height, because iPhones do it in that order.
 - The stuck-zoom test has to allow zoom first, and waits 2.8 seconds for the page's own `undoZoom` checks to finish.
 - `TestBurstsAreSpreadOut` plays a fast swipe, 40 px per 16 ms, with Wi-Fi holding back 5 messages at a time.
@@ -288,6 +297,8 @@ The code has no comments, so the reasons live here.
 - `ci.yml` runs on each pull request. `lint` runs first, then `test`: the Go tests, whether the encryption patch still applies, and the browser test. `test` doesn't run when `lint` fails.
 - `release.yml` runs when a merge to `main` changes `src/`. It runs `ci.yml` again, because `main` can differ from what the pull request tested. Then it builds the program and publishes it with `THIRD_PARTY_LICENSES.txt`.
 - **To make a release, merge a change in `src/`.** The pipeline takes the newest `v*` tag and adds 1 to its last number. The first release is `v0.0.1`. To move to `v0.1`, tag `v0.1.0` by hand, and the next merge makes `v0.1.1`. Changing only the docs makes no release.
+- The publish job stops without a release when the newest tag already contains its commit. Otherwise, running an old failed release again would publish older code as the newest version. So tag by hand only after that commit's own release is done. Without any tags, git prints `fatal: Not a valid object name` there, which is harmless.
+- `cache: false` in the publish job: the published program is built only from downloads that Go checks against `go.sum`, not from a cache that another pipeline run saved.
 - The newest build is always at `https://github.com/merlinsbeard/deck-remote/releases/latest/download/deck-remote`. Keep the file's name, because that address depends on it.
 - It is a release and not a file attached to the pipeline run, because GitHub deletes those after 90 days by default.
 - `gh release create` makes the tag and the release together. `gh` is already on GitHub's machines, so no action made by others gets write access. Only the publish job can write.
@@ -303,11 +314,11 @@ The code has no comments, so the reasons live here.
 - **Not known:** which phone and browser he uses, whether he uses Desktop or Game Mode, and whether he has tried the speed slider, swipe typing, autocorrect or each media button.
 - **On a Mac with `--dry-run` only:** everything in the second iteration. That covers sessions, both QR codes, signing in by scanning, the action log and Ctrl+C, in Chromium and with stand-ins for `systemctl` and `xdg-open`. OpenCV read the QR codes. No phone has.
 - **In tests only:** event sizes and codes against the Linux headers, burst smoothing, Ctrl handling, key mapping, and the full page in a phone-sized Chromium.
-- **Not checked:** the downloaded program on a Deck, stopping a real service, whether the QR page opens in Game Mode, the pipelines on GitHub, whether a terminal paused with Ctrl+S holds up the phone's input, the automatic zoom reset on a real phone, and Android's back button with the keyboard open. The keyboard button may need two taps after that.
+- **Not checked:** the downloaded program on a Deck, stopping a real service, whether the QR page opens in Game Mode, the pipelines on GitHub, a real terminal paused with Ctrl+S (a test with a stand-in terminal shows that the log doesn't hold up the phone, but a dry run still waits, because it prints its events), the automatic zoom reset on a real phone, and Android's back button with the keyboard open. The keyboard button may need two taps after that.
 
 ## Encryption (optional, not included)
 
-`encryption.patch` moves the remote to HTTPS on the same port. Plain HTTP is only redirected. It applies cleanly to this version, and all 67 browser checks pass with it. It has never run on a real Deck or phone.
+`encryption.patch` moves the remote to HTTPS on the same port. Plain HTTP is only redirected. It applies cleanly to this version, and all 71 browser checks pass with it. It has never run on a real Deck or phone.
 
 ```
 # from the repo root: inside src/, git skips every file without an error
@@ -353,6 +364,8 @@ Test it on his actual phone before relying on it. If he has a domain, a real cer
 - Typing covers English letters, numbers and symbols, and expects a US keyboard layout on the Deck. Other characters, such as ñ and emoji, are skipped and the page says so.
 - There are no Ctrl or Alt shortcuts.
 - The QR code holds the PIN. Anyone who can see the Deck's screen, or a photo of it, can sign in until `new-pin`.
+- The phone's browsing history can keep the scanned address, with the PIN in it. This was seen in Chromium and not checked in Safari. `new-pin` makes that PIN useless.
+- Stop the session before you run `install`. Otherwise the service can't open port 8765, and creates and removes its input devices every 3 seconds until the session stops.
 - Two phones used at the same moment print many short lines, because their actions interrupt each other's bursts.
 - The Deck's address can change. A session doesn't follow it: stop it and start it again. For the service, run `info` again. Reserving the address in the router avoids both.
 - It can't wake a sleeping Deck.

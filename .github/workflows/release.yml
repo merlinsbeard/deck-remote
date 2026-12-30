@@ -26,11 +26,12 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version: stable
-          cache-dependency-path: src/go.sum
+          cache: false
       - run: CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o deck-remote .
         working-directory: src
       - run: |
           last=$(git tag --list 'v*' --sort=-v:refname | head -n1)
+          if git merge-base --is-ancestor "$GITHUB_SHA" "$last"; then exit 0; fi
           last=${last:-v0.0.0}
           next="${last%.*}.$((${last##*.} + 1))"
           gh release create "$next" --target "$GITHUB_SHA" --generate-notes src/deck-remote THIRD_PARTY_LICENSES.txt
