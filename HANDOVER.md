@@ -4,14 +4,17 @@ A phone-browser remote for a Steam Deck. One Go binary runs on the Deck, serves 
 
 ## Status
 
-**First iteration finished on 30 December 2026.** Ben is using it on his Deck, typing from his phone included, and called it a good first iteration. There are no known open bugs.
+**First iteration finished on 30 December 2026.** Ben is using it on his Deck, typing from his phone included, and called it a good first iteration. There are no known open bugs in that version.
 
-The one open decision is encryption. Ben asked for it, then stopped that work to get a working version first, and hasn't said yet whether to go ahead. The code is written and tested, but it isn't in this version. See [Encryption](#encryption-optional-not-included).
+**Second iteration built on 31 December 2026.** `./deck-remote` now starts the remote and shows a QR code that signs the phone in, and Ctrl+C stops it. Each start makes a new PIN. The terminal prints what the phone does. GitHub Actions checks each pull request and publishes releases. This iteration has only run with `--dry-run`, never on a Deck or with a real phone.
+
+There are no open decisions.
 
 ## Features
 
 | On the phone | On the Deck |
 |---|---|
+| Scan the QR code | Signs in, with nothing typed |
 | Drag on the pad | Move the cursor, faster swipe goes further |
 | Tap | Left click |
 | Two-finger tap | Right click |
@@ -24,56 +27,84 @@ The one open decision is encryption. Ben asked for it, then stopped that work to
 | − and + | Volume in 5% steps, hold to repeat |
 | Tap the percentage | Mute or unmute |
 
+While it runs:
+
+- The QR code is in the terminal and on a page that opens by itself in the Deck's browser. The address and PIN are next to it.
+- The terminal prints one line per action, with the time. Moving, scrolling, zooming and typing print one line per burst.
+- Ctrl+C releases every button and stops everything, and the phone loses its connection. The Deck's browser stays open.
+- The next start has a new PIN. A phone page that stayed open asks for it, and scanning the new QR code connects.
+
 ## Commands
 
-Run the build and test commands from `src/`.
+Run the build and test commands from the top of the repo.
 
 ```
-# build (Go 1.22 or later, standard library only)
+# build (Go 1.22 or later, one dependency that go build downloads)
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o deck-remote .
 
-# on the Deck: install, or update an existing install (the PIN is kept)
-./deck-remote install
-./deck-remote info | new-pin | uninstall
+# on the Deck: start it and show a QR code, Ctrl+C stops it
+./deck-remote
 
-# try it anywhere: prints events, doesn't need /dev/uinput
-./deck-remote run --dry-run
+# try it anywhere: prints mouse and key events, doesn't need /dev/uinput
+./deck-remote --dry-run
 
 # tests
 go vet ./... && go test ./...
 python3 e2e/run.py        # needs Playwright and a built ./deck-remote
+golangci-lint run         # v2.16.0, the version the pipeline uses
 ```
 
-After an update, close the page on the phone and open the address in a new tab. An open page reconnects by itself but keeps running the old JavaScript, and a refresh can bring back an old zoom.
+Anything else after `./deck-remote` prints the help and starts nothing. A dry run prints mouse and key events instead of sending them, but everything else is real: it runs `wpctl` and `busctl`, and opens the browser.
 
-Browsers rename repeat downloads to `deck-remote(1).tar.gz`, which led to an old version being installed again. To see which version the Deck is serving, look for something new in the page, for example `curl -s http://localhost:8765 | grep -c undoZoom`. It prints 0 on older versions.
+After an update, close the page on the phone, then scan the QR code again or open the address in a new tab. A page that stays open keeps running the old JavaScript, also after a new scan, and a refresh can bring back an old zoom.
 
-Logs on the Deck: `journalctl --user -u deck-remote -f`
+Browsers rename repeat downloads to `deck-remote(1).tar.gz`, which once led to an old version being used again. To see which version the Deck is serving, look for something new in the page, for example `curl -s http://localhost:8765 | grep -c undoZoom`. It prints 0 on older versions.
+
+It prints to its terminal, and nothing is saved.
 
 ## Files
 
-All in `src/`.
+At the top, the program itself:
 
 | File | What it does |
 |---|---|
-| `main.go` | Commands, PIN, systemd user service, install and uninstall |
+| `main.go` | Start and stop order, the PIN, the address, the help |
+| `qr.go` | Draws the QR code, serves the QR page, opens the browser |
+| `qr.html` | The QR page, embedded in the binary at build time |
+
+In `internal/phone/`, everything the phone talks to:
+
+| File | What it does |
+|---|---|
 | `server.go` | HTTP, a minimal WebSocket, sign-in, routing of phone messages |
+| `actions.go` | Turns phone actions into log lines, and joins bursts |
+| `page.html` | The whole phone page, embedded in the binary at build time |
+
+In `internal/deck/`, everything that acts on the Deck:
+
+| File | What it does |
+|---|---|
+| `deck.go` | The only functions that the other packages can use |
+| `input.go` | Virtual mouse and keyboard through `/dev/uinput` |
 | `smooth.go` | Spreads movement into 4 ms steps, and handles Ctrl for pinch zoom |
 | `typing.go` | Turns text into key presses on a US layout |
-| `input.go` | Virtual mouse and keyboard through `/dev/uinput` |
 | `media.go` | Volume through `wpctl`, media through MPRIS using `busctl` |
-| `page.html` | The whole phone page, embedded in the binary at build time |
-| `e2e/` | Browser test with stand-ins for `wpctl` and `busctl` |
-| `encryption.patch` | Optional HTTPS support, not applied |
 
-Movement path: `page.html` → WebSocket → `server.handle` → `smoother` → `input` → `/dev/uinput`.
-Media and volume go through a separate queue (`server.work`), so a slow command never holds up the cursor.
+Each test is next to the code it tests. The rest:
 
-Installed on the Deck, all in the home folder:
+| File | What it does |
+|---|---|
+| `e2e/` | Browser test with stand-ins for `wpctl`, `busctl` and `xdg-open` |
+| `.github/workflows/ci.yml` | Lint, then tests |
+| `.github/workflows/release.yml` | Builds and publishes a release |
+| `.golangci.yml` | Linter settings: the standard checks plus `gofmt` |
+| `THIRD_PARTY_LICENSES.txt` | The licences of Go and `rsc.io/qr`. Both ask for it to go with the program |
 
-- `~/.local/share/deck-remote/deck-remote`
-- `~/.config/deck-remote/pin`
-- `~/.config/systemd/user/deck-remote.service`
+Movement path: `page.html` → WebSocket → `Server.handle` → `Deck.Move` → `smoother` → `input` → `/dev/uinput`.
+Media and volume go through a separate queue (`Server.work`), so a slow command never holds up the cursor.
+Log path: `Server.handle`, and the typing branch of `Server.websocket`, → `actionLog` → terminal.
+
+On the Deck it is one file, and it writes no others. The PIN is only in memory.
 
 ## Messages
 
@@ -96,22 +127,46 @@ Text over WebSocket at `/ws`, 125 bytes at most. The first message must be the P
 | `ok`, `badpin`, `locked` | Sign-in result |
 | `v 40 0` | Volume percent, then 1 if muted |
 
+The QR code holds `http://<address>:8765/#<PIN>`. The page reads the PIN from the part after `#`, removes it from the address bar and signs in with the normal `a` message.
+
+What the terminal prints:
+
+| Phone sends | Line |
+|---|---|
+| `c l`, `c r` | `left click`, `right click` |
+| `b l 1`, `b r 1`, `b esc 1`, `b up 1` and the other arrows | `left button`, `right button`, `Esc`, `arrow up`. Nothing on release |
+| `t text`, `b tab 1`, `b backspace 1` | `typed 5 characters`, one line per burst |
+| `m`, `s`, `z` | `moved the cursor`, `scrolled`, `zoomed`, one line per burst |
+| `k playpause`, `k next`, `k prev` | `play/pause`, `next`, `previous` |
+| `v up`, `v down`, `v mute` | `volume up`, `volume down`, `mute` |
+
 ## Settings to tune
 
 | Setting | Where | Now | Effect |
 |---|---|---|---|
-| `POINTER` | `page.html` | 1.6 | Standard cursor speed, until changed with the slider |
-| `SCROLL` | `page.html` | 1 | Negative flips the direction |
-| `ZOOM` | `page.html` | 0.14 | Lower zooms faster |
-| `smoothing` | `smooth.go` | 14 ms | Higher is smoother but lags more |
-| `volumeStep` | `media.go` | 5 | Percent per press |
-| `port` | `main.go` | 8765 | Also change the firewall rule and `e2e/run.py` |
+| `POINTER` | `internal/phone/page.html` | 1.6 | Standard cursor speed, until changed with the slider |
+| `SCROLL` | `internal/phone/page.html` | 1 | Negative flips the direction |
+| `ZOOM` | `internal/phone/page.html` | 0.14 | Lower zooms faster |
+| `smoothing` | `internal/deck/smooth.go` | 14 ms | Higher is smoother but lags more |
+| `volumeStep` | `internal/deck/media.go` | 5 | Percent per press |
+| `port` | `main.go` | 8765 | Also change the firewall rule, `README.md`, `qr_test.go` and `e2e/run.py` |
+| `qrPort` | `qr.go` | 8766 | Also change `README.md`, `qr_test.go` and `e2e/run.py` |
+| `burstPause` | `internal/phone/actions.go` | 1 s | A pause this long ends a burst in the log |
 
 ## Decisions, and why
 
 - **Go binary.** Ben asked for it so there is nothing to install. It replaced a first draft in Python.
-- **SteamOS stays read-only.** Everything is in the home folder, and system updates can wipe changes to the system partition.
-- **No root.** SteamOS's Steam Input rules let the logged-in user open `/dev/uinput`. `install` refuses to run with sudo, because the service belongs to the user.
+- **Two packages, `phone` and `deck`.** Ben didn't want all the code in one folder. `phone` is everything the phone talks to, and `deck` is everything that acts on the Deck. The program at the top imports both, `phone` imports `deck`, and `deck` imports neither. So nothing outside `deck` can reach key codes or `/dev/uinput`, only the functions in `deck.go`. The folders follow [Go's official layout](https://go.dev/doc/modules/layout): the program at the top, its packages in `internal/`.
+- **One command starts it, Ctrl+C stops it.** Ben wants the remote only when he needs it, and wants it simple. He already has the program, so there is no install and no service. The remote and the QR page are one process, so one Ctrl+C stops both.
+- **A new PIN each start, only in memory.** Ben asked for it: he uses the remote on his own network only. There is no PIN file and no command to change the PIN, and an old QR code is useless after the next start. The price is that each phone has to scan again.
+- **No encryption.** Ben chose on 31 December 2026 to leave it out and keep it simple. An optional HTTPS patch, `src/encryption.patch`, is in git history at `cedb620`.
+- **The QR code carries the PIN.** Scanning is enough to sign in. The PIN is after `#`, a part of the address that browsers never send over the network. Opening the address by hand still asks for the PIN.
+- **The QR page has its own port, for this Deck only.** Anyone who can load it gets the PIN, and port 8765 is open to the whole network.
+- **One dependency, `rsc.io/qr`.** It has no dependencies of its own and is built into the binary. Writing an encoder by hand would take a few hundred lines. Drawing the code with JavaScript would need a second encoder, because the terminal needs one in Go.
+- **Typing is logged as a number of characters.** The log is made from the phone's messages, not in `input.go`. That file sees 4 ms movement steps and key codes, so its log would be noisy and would show the typed text.
+- **A pause ends a burst.** A new "finger lifted" message would do it too, but a 1 second pause needs no change to the messages.
+- **SteamOS stays read-only.** The program is one file in the home folder. System updates can wipe changes to the system partition.
+- **No root.** SteamOS's Steam Input rules let the logged-in user open `/dev/uinput`. It refuses to run with sudo, because `wpctl` and `busctl --user` need the user's own session. As root, both would fail without a message, and the media and volume buttons would only send key presses.
 - **Hand-written WebSocket.** The build workspace couldn't reach Go's module proxy. It covers only small unfragmented messages. Swapping in `github.com/coder/websocket` is fine if more is needed.
 - **Media through MPRIS, not media keys.** Game Mode may have nothing listening for media keys. Key presses are the fallback for media and for volume.
 - **Movement is smoothed on the Deck.** Fast swipes used to jump. Wi-Fi delivered movement in bursts, and the speed boost was based on the size of one touch event. The boost now uses average finger speed.
@@ -123,7 +178,7 @@ Text over WebSocket at `/ws`, 125 bytes at most. The first message must be the P
 - Finish pending movement before any press, so clicks land where the finger stopped (`smoother.button`).
 - Release Ctrl before any press or normal scroll, and 200 ms after the last zoom step. Otherwise a click becomes Ctrl+click.
 - Release held buttons when a phone disconnects.
-- Keep the `Origin` check in `server.websocket`. It stops other websites on the phone from connecting.
+- Keep the `Origin` check in `Server.websocket`. It stops other websites on the phone from connecting.
 - Keep the lockout: five wrong PINs block sign-in for 30 seconds.
 - Hold the `smoother` lock for each whole keystroke, so Shift can't overlap with a click (`typeText`).
 - Keep the text field invisible but full size and in view, with large text. Safari zooms or scrolls to small or hidden fields. Page zoom is turned off for the same reason.
@@ -131,7 +186,17 @@ Text over WebSocket at `/ws`, 125 bytes at most. The first message must be the P
 - Keep `undoZoom`. With zoom turned off, a browser that restores an old zoom after a refresh leaves the person stuck zoomed in. This happened on Ben's phone. It couldn't be reproduced in Chromium, where the reset has no effect either, so it is unconfirmed. The tested part is the fallback: while the page is zoomed in, pinching zooms the page back out instead of zooming on the Deck.
 - Keep the invisible mark at the start of the text field. Without it, Backspace does nothing when the field is empty.
 - Clear the text field after any click or key button. The Deck's cursor may have moved, and a late autocorrect would delete the wrong text.
-- Never log what is typed. Only `--dry-run` prints key events.
+- Never log what is typed. The log only counts the characters. Only `--dry-run` prints key events.
+- Keep the start order in `run`: signals, address, port 8766, input devices, port 8765, then the QR code, the address and PIN, and the browser. A second copy fails on port 8766 without touching anything.
+- Make the PIN and work out the address once per start, in `run`. The QR code, the QR page and the terminal must all show the same ones.
+- Keep the stop order: release every button, print the open burst (`Server.Stop`), then close the input devices and return.
+- Keep the QR page on `127.0.0.1`, and keep its `Host` check. Without the check, a website open on the Deck could point its own name at 127.0.0.1 and read the PIN.
+- Keep `Cache-Control: no-store` and `X-Frame-Options: DENY` on the QR page, so the PIN isn't stored and other websites can't show the page inside theirs.
+- Remove the PIN from the phone's address bar as soon as the page has read it (`pinFromAddress`).
+- When a PIN is refused, erase the stored one only if it is the refused one. Another website can open the page with a wrong PIN after the `#`, and that must not wipe a good stored PIN.
+- The action log may drop lines, but must never hold up the phone. Ctrl+S pauses a terminal, and anything that prints to it then waits. When the log waited too, a held button was never released.
+- Refuse root, except in a dry run. The reason is under "No root" above.
+- Without Wi-Fi, stop with a message before opening a port. There is no address to put in the QR code.
 - Keep keys 1 to 31 registered on the virtual keyboard. Without all of them, Linux doesn't class it as a full keyboard.
 - Choose scroll or pinch in `flush()`, after both fingers have reported. Choosing on each finger's event mistakes fast scrolls for pinches.
 
@@ -139,41 +204,68 @@ Text over WebSocket at `/ws`, 125 bytes at most. The first message must be the P
 
 The code has no comments, so the reasons live here.
 
-**Input (`input.go`)**
+**What other packages see (`internal/deck/deck.go`)**
 
-- `device.fd` is -1 in a dry run.
+- `Deck` is a struct and not a Go `interface`, because `deck.Open(true)`, a dry run, is the stand-in that tests need.
+- `Deck.Media`, `Deck.Volume` and `Deck.VolumeState` are called only from `Server.work`, one at a time. `media.lastPlayer` has no lock.
+
+**Input (`internal/deck/input.go`)**
+
+- `device.fd` is -1 in a dry run, and `closedFD` (-2) after `close`. Then `emit` does nothing. Text can still be on its way when the program stops, and treating a closed device as a dry run would print its key codes.
 - Button codes from 0x110 are mouse buttons. Lower codes go to the keyboard device.
 - The setup struct is the kernel's `uinput_setup`, 92 bytes. Bus type 6 means "virtual".
 - Each event starts with 16 empty bytes. The kernel fills in the time.
 - `input.scroll` takes 1/120ths of a wheel notch, and also sends whole notches for older apps.
 
-**Movement and zoom (`smooth.go`)**
+**Movement and zoom (`internal/deck/smooth.go`)**
 
 - `smoother.pending` holds move x, move y, scroll x, scroll y.
 - `smoother.ctrlTimer` is set only while Ctrl is held for a pinch. Each zoom step replaces the timer, so an old timer checks that it is still the current one before it releases Ctrl.
 - `ctrlSettle` is there because the mouse and keyboard are separate devices. The desktop needs a moment to see Ctrl change before the next wheel turn or click.
 
-**Typing (`typing.go`)**
+**Typing (`internal/deck/typing.go`)**
 
 - `keyTime` is 4 ms because apps can miss keys that are faster.
 
-**Connection and queues (`server.go`)**
+**Connection and queues (`internal/phone/server.go`)**
 
 - The Deck pings every 4 seconds. After 12 seconds of silence it closes the connection, because the phone slept or left Wi-Fi.
 - When a queue is full, new messages are dropped: 200 waiting typing messages (about 20,000 characters), or 20 waiting media and volume presses.
 
-**Media (`media.go`)**
+**Media (`internal/deck/media.go`)**
 
 - `pickPlayer` prefers a player that is playing, then the one last controlled.
 - `volumeState` returns an empty string when the volume is unknown.
 
-**Commands (`main.go`)**
+**Start and QR code (`main.go`, `qr.go`)**
 
-- The `net.Dial` in `printInfo` sends nothing. It only asks which network card would be used.
-- `install` renames the new binary over the old one, because a running program can't be written to.
+- `signal.Notify` comes first in the start order, so an early Ctrl+C still releases everything.
+- The `net.Dial` in `remoteURL` sends nothing. It only asks which network card would be used. `probeAddress` is a variable so that a test can act as if there is no Wi-Fi.
+- `serveQRPage` opens port 8766 and returns the QR code, which the terminal shows too. `qrPort` is a variable so that a test can use any free port.
+- `NewServer` makes the action log before it starts anything. Setting it later would be a race with the first phone, and the log's functions crash on a nil `*actionLog`.
+- `terminalQR` sets black and white itself (256-colour 16 and 231). Otherwise a light terminal theme shows the code inverted, and some phones can't read that. One character holds two squares, one above the other.
+- The QR page reloads itself every 5 seconds. The Deck's browser stays open after Ctrl+C, and a tab from an earlier start would otherwise keep showing its dead QR code and PIN next to the new one.
+- The picture on the QR page is a `data:` address inside the page. It is passed as `template.URL`, because Go's templates block `data:` addresses otherwise.
+- `openBrowser` uses `Setsid`. Otherwise Ctrl+C in the terminal would also reach the browser and close it. Its errors are ignored, because the terminal always prints the page's address. `xdg-open` can also start and then fail, for example over SSH.
+- `_ =` marks an error that is ignored on purpose. The linter's `errcheck` stays on, so a new ignored error is still found. One of them can hide a real failure: a failed write to `/dev/uinput`.
 
-**Page (`page.html`)**
+**Action log (`internal/phone/actions.go`)**
 
+- `actionNames` also decides which media and volume messages are accepted. A new one needs its key in `mediaKeys` or `volumeKeys` in `input.go`, and its name here.
+- `print` puts each line in the channel `actionLog.lines`, and one goroutine writes them to the terminal, in order. The channel holds 100 lines. When it is full, new lines are dropped.
+- An empty line in the channel is not printed. It makes the goroutine report on `flushed` that everything before it is written. `flush` waits 200 ms for that at most, so a paused terminal can't stop the program from ending.
+- There is one open burst and one timer. Another action, or a burst of another kind, prints the open burst first, so lines stay in order.
+- Each `add` replaces `actionLog.timer`. A late old timer checks that it is still the current one before it ends the burst. No test covers this.
+- The time on a burst's line is when the burst ended.
+- Actions are logged in `Server.handle`, not in `enqueue`, because the refresh every 4 seconds goes through `enqueue` too.
+- Media and volume presses are logged even when the full queue drops them. Dropped typing isn't logged.
+- Messages the page never sends, such as `c esc`, are accepted but print nothing.
+
+**Page (`internal/phone/page.html`)**
+
+- `pinFromAddress` accepts exactly six digits, which win over a stored PIN. It also runs on `hashchange`. Without that, scanning into a tab that already shows the page would do nothing and leave the PIN in the address bar.
+- `pinFromAddress` lets go of the old connection before it closes it. Otherwise a late `badpin` for the old PIN would erase the scanned one.
+- After a restart, an open page tries its old PIN once. `badpin` clears `pin`, so the page shows the PIN form and doesn't try again by itself.
 - Pointer speed-up uses finger speed averaged over about 40 ms, so one late or oversized touch event can't make the cursor leap.
 - Travel under 5 px is ignored as the wobble of a tap.
 - A two-finger touch is decided once as a scroll or a pinch, and stays that way until the fingers lift.
@@ -186,57 +278,54 @@ The code has no comments, so the reasons live here.
 
 **Tests**
 
-- `e2e/run.py` needs port 8765 free, so stop the installed service first if it runs on the same machine. It prints the folder with its screenshots at the end.
+- `e2e/run.py` needs a network connection, and ports 8765 and 8766 free, so stop a copy that runs on the same machine first. It stops if the stand-in for `xdg-open` isn't the one used. It prints the folder with its screenshots at the end.
+- It gives the program an empty `HOME`, and checks at the end that it is still empty.
+- `PAGE_SQUARES` reads the picture on the QR page as squares of 8 px, the size `rsc.io/qr` draws. The picture and the terminal both have a border of 4 squares, so they can be compared line by line.
+- The restart test starts the program once more if the new PIN is the same as the old one, which happens 1 time in a million.
 - In the browser test, VLC is paused and Firefox is playing. The `wpctl` stand-in keeps volume and mute in `$E2E_DIR/vol`.
+- `TestClosedDevicePrintsNothing` runs itself as a second process, to see everything that is printed.
+- `TestPausedTerminalBlocksNothing` uses a terminal that never finishes a write, and more actions than the log can hold. It also runs itself as a second process, and reads the events of a dry run there. The last one must be the release of the held button.
+- `TestWithoutWiFiItDoesNotStart` and `TestQRCodeHoldsAddressAndPIN` change `probeAddress`, so they need no network.
 - The keyboard test shrinks the visible height before the page height, because iPhones do it in that order.
 - The stuck-zoom test has to allow zoom first, and waits 2.8 seconds for the page's own `undoZoom` checks to finish.
-- `TestBurstsAreSpreadOut` plays a fast swipe, 40 px per 16 ms, with Wi-Fi holding back 5 messages at a time.
+- `TestBurstsAreSpreadOut` plays a fast swipe, 40 px per 16 ms, with Wi-Fi holding back 5 messages at a time. Two steps of more than 90 px are allowed, because a pause of the test machine makes one burst jump. Without smoothing, all 6 bursts do.
 - Key codes in `typing_test.go` come from `linux/input-event-codes.h`.
+
+## Pipelines and releases
+
+- `ci.yml` runs on each pull request. `lint` runs first, then `test`: the Go tests and the browser test. `test` doesn't run when `lint` fails.
+- `release.yml` runs when a merge to `main` changes what the program is built from: a `.go` or `.html` file, `go.mod` or `go.sum`, but not a `_test.go` file. When the program embeds a new kind of file, add it to `paths` there, or changing that file makes no release. It runs `ci.yml` again, because `main` can differ from what the pull request tested. Then it builds the program and publishes it with `THIRD_PARTY_LICENSES.txt`.
+- **To make a release, merge a change to one of those files.** The pipeline takes the newest `v*` tag and adds 1 to its last number. The first release is `v0.0.1`. To move to `v0.1`, tag `v0.1.0` by hand, and the next merge makes `v0.1.1`. Changing only the docs or the tests makes no release.
+- The publish job stops without a release when the newest tag already contains its commit. Otherwise, running an old failed release again would publish older code as the newest version. So tag by hand only after that commit's own release is done. Without any tags, git prints `fatal: Not a valid object name` there, which is harmless.
+- `cache: false` in the publish job: the published program is built only from downloads that Go checks against `go.sum`, not from a cache that another pipeline run saved.
+- The newest build is always at `https://github.com/merlinsbeard/deck-remote/releases/latest/download/deck-remote`. Keep the file's name, because that address depends on it.
+- It is a release and not a file attached to the pipeline run, because GitHub deletes those after 90 days by default.
+- `gh release create` makes the tag and the release together. `gh` is already on GitHub's machines, so no action made by others gets write access. Only the publish job can write.
+- `fetch-depth: 0` is needed to see the tags.
+- One release runs at a time, so two quick merges can't pick the same number. A third quick merge cancels the one that is waiting. Its changes ship in the newer release.
+- Published builds use the newest Go, not the 1.22 in `go.mod`, to get security fixes.
+- Failed checks don't block a merge. That is a repository setting.
+- When a dependency is added or updated, update `THIRD_PARTY_LICENSES.txt`.
 
 ## What has been checked
 
 - **On Ben's Deck and phone:** the cursor, pinch and Esc version, and typing with the phone's keyboard after the fix that keeps it open. Opening the page in a new tab cleared the stuck zoom.
 - **Not known:** which phone and browser he uses, whether he uses Desktop or Game Mode, and whether he has tried the speed slider, swipe typing, autocorrect or each media button.
+- **On a Mac with `--dry-run` only:** everything in the second iteration. That covers both QR codes, signing in by scanning, the action log, Ctrl+C, and a restart with a new PIN, in Chromium and with a stand-in for `xdg-open`. OpenCV read the QR codes. No phone has.
 - **In tests only:** event sizes and codes against the Linux headers, burst smoothing, Ctrl handling, key mapping, and the full page in a phone-sized Chromium.
-- **Not checked:** the automatic zoom reset on a real phone, and Android's back button with the keyboard open. The keyboard button may need two taps after that.
-
-## Encryption (optional, not included)
-
-`encryption.patch` moves everything to HTTPS on the same port. Plain HTTP is only redirected. It applies cleanly to this version, and all 45 browser checks pass with it. It has never run on a real Deck or phone.
-
-```
-# from the repo root: inside src/, git skips every file without an error
-git apply --directory=src src/encryption.patch
-cd src
-go vet ./... && go test ./...
-# then build as above, and run python3 e2e/run.py
-```
-
-How it works:
-
-- For each home network, the Deck makes a root certificate and a server certificate that covers every address on that network. A changed IP address still works.
-- The root's key is never saved. Installing the root on a phone therefore can't be used to impersonate other websites.
-- Certificates last 800 days, because Apple refuses more than 825. After that, the phone needs the new one installed.
-- Certificates start a day in the past, because the phone's clock may be behind.
-- `certStore.forIP` returns the server certificate. `Certificate[1]` in it is the root that phones install.
-- New certificates are written to a temporary folder and renamed, so nobody loads half of one.
-- One port serves both. `sniffConn` reads the first byte: a TLS connection starts with 0x16, which no HTTP request does.
-- `NextProtos` is `http/1.1` because WebSockets need it.
-
-What it means for Ben:
-
-- **iPhone:** he must install the certificate once. Safari refuses secure WebSockets on an untrusted certificate, even after accepting the warning. The sign-in page has the steps.
-- **Android:** he can accept the browser's warning, or install the certificate to remove it.
-- **Both:** the address changes to `https://`, and the PIN and pointer speed must be set again.
-
-Test it on his actual phone before relying on it. If he has a domain, a real certificate for a name that points to the Deck's home address would avoid installing anything, but needs automatic renewal.
+- **Not checked:** the downloaded program on a Deck, that it refuses sudo, whether the QR page opens in Game Mode, the release pipeline on GitHub, a real terminal paused with Ctrl+S (a test with a stand-in terminal shows that the log doesn't hold up the phone, but a dry run still waits, because it prints its events), the automatic zoom reset on a real phone, and Android's back button with the keyboard open. The keyboard button may need two taps after that.
 
 ## Known limits
 
-- It uses plain HTTP, so others on the same network could read the PIN and anything typed, including passwords. Use it only on trusted Wi-Fi. The encryption patch fixes this.
+- It uses plain HTTP, so others on the same network could read the PIN and anything typed, including passwords. Use it only on trusted Wi-Fi.
 - Typing covers English letters, numbers and symbols, and expects a US keyboard layout on the Deck. Other characters, such as ñ and emoji, are skipped and the page says so.
 - There are no Ctrl or Alt shortcuts.
-- The Deck's address can change. Reserve it in the router, or run `info` again.
+- The QR code holds the PIN. Anyone who can see the Deck's screen, or a photo of it, can sign in until you stop it.
+- The phone's browsing history can keep the scanned address, with the PIN in it. This was seen in Chromium and not checked in Safari. After the next start, that PIN is useless.
+- Another website that knows the Deck's address can open the phone page with wrong PINs after the `#`, and block sign-in for 30 seconds. It can't read the PIN or erase the stored one.
+- Each phone page left open from an earlier start tries its old PIN once, which counts as a wrong PIN. Five such pages block sign-in for 30 seconds.
+- Two phones used at the same moment print many short lines, because their actions interrupt each other's bursts.
+- The Deck's address can change. The QR code doesn't follow it: stop `./deck-remote` and start it again. Reserving the address in the router avoids this.
 - It can't wake a sleeping Deck.
 - If the phone can't open the page, the Deck's firewall may be blocking it:
   `sudo firewall-cmd --permanent --add-port=8765/tcp && sudo firewall-cmd --reload`
@@ -244,6 +333,4 @@ Test it on his actual phone before relying on it. If he has a domain, a real cer
 
 ## Ideas, none agreed
 
-- Encryption, by applying the patch above
-- A QR code in the terminal, to skip typing the address and PIN
 - Typing ñ and emoji, perhaps by pasting through the clipboard

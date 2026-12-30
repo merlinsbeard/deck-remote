@@ -1,4 +1,4 @@
-package main
+package deck
 
 import (
 	"context"
@@ -73,7 +73,7 @@ func (m *media) volume(action string) {
 	case "mute":
 		_, err = command("wpctl", "set-mute", sink, "toggle")
 	case "up":
-		command("wpctl", "set-mute", sink, "0")
+		_, _ = command("wpctl", "set-mute", sink, "0")
 		_, err = command("wpctl", "set-volume", "-l", "1.0", sink, fmt.Sprintf("%d%%+", volumeStep))
 	case "down":
 		_, err = command("wpctl", "set-volume", sink, fmt.Sprintf("%d%%-", volumeStep))

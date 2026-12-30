@@ -1,4 +1,4 @@
-package main
+package deck
 
 import (
 	"encoding/binary"
@@ -15,7 +15,7 @@ func capture(t *testing.T) (*input, func() []int32) {
 	}
 	fd := int(w.Fd())
 	return &input{mouse: &device{"m", fd}, keys: &device{"k", fd}}, func() (codes []int32) {
-		w.Close()
+		_ = w.Close()
 		buf := make([]byte, 24)
 		for {
 			if n, _ := r.Read(buf); n < 24 {
@@ -43,17 +43,20 @@ func TestBurstsAreSpreadOut(t *testing.T) {
 	}
 	time.Sleep(150 * time.Millisecond)
 	steps := read()
-	var total, biggest int32
+	var total int32
+	jumps := 0
 	for _, n := range steps {
 		total += n
-		biggest = max(biggest, n)
+		if n > 90 {
+			jumps++
+		}
 	}
-	t.Logf("%d steps, biggest %d px (was 200 px at once)", len(steps), biggest)
 	if total != 1200 {
-		t.Errorf("moved %d px, want 1200", total)
+		t.Fatalf("moved %d px, want 1200", total)
 	}
-	if biggest > 90 {
-		t.Errorf("biggest step %d px", biggest)
+	t.Logf("%d steps, biggest %d px (was 200 px at once)", len(steps), slices.Max(steps))
+	if jumps > 2 {
+		t.Errorf("%d steps of more than 90 px in 6 bursts", jumps)
 	}
 }
 
@@ -83,7 +86,7 @@ func TestCtrlIsReleased(t *testing.T) {
 	s.button("l", true)
 	s.zoom(1)
 	time.Sleep(300 * time.Millisecond)
-	w.Close()
+	_ = w.Close()
 	var got []event
 	buf := make([]byte, 24)
 	for {

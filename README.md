@@ -1,11 +1,12 @@
 # Deck Remote
 
-Use your phone's browser as a touchpad, keyboard and media remote for a Steam Deck. There is no app to install on the phone, and the Deck runs a single Go binary with no dependencies.
+Use your phone's browser as a touchpad, keyboard and media remote for a Steam Deck. There is no app to install on the phone, and the Deck runs a single program with nothing else to install.
 
 ## What it does
 
 | On the phone | On the Deck |
 |---|---|
+| Scan the QR code | Sign in, with nothing to type |
 | Drag | Move the cursor |
 | Tap / two-finger tap | Left click / right click |
 | Two-finger slide | Scroll |
@@ -17,48 +18,56 @@ Use your phone's browser as a touchpad, keyboard and media remote for a Steam De
 > [!WARNING]
 > Deck Remote uses plain HTTP. Anyone on the same network could read the PIN and whatever you type, including passwords. Use it only on Wi-Fi you trust.
 
-## Build
+## Get it
 
-You need Go 1.22 or later.
+On the Deck, in Desktop Mode, open a terminal and run:
 
 ```sh
-cd src
+curl -fL -o deck-remote https://github.com/merlinsbeard/deck-remote/releases/latest/download/deck-remote
+chmod +x deck-remote
+```
+
+The same two commands get a newer version. If Deck Remote is running, stop it with Ctrl+C first. After an update, close the page on your phone before you scan the code or open the address again, or it keeps running the old version.
+
+You can also build it yourself, with Go 1.22 or later. The first build downloads one small library, so it needs the internet.
+
+```sh
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o deck-remote .
 ```
 
-## Install
+Then copy `deck-remote` to the Deck and run `chmod +x deck-remote` there.
 
-Copy `deck-remote` to the Deck, then run this in Desktop Mode's terminal as your normal user, without sudo:
+## Use it
+
+Run it as your normal user, without sudo:
 
 ```sh
-chmod +x deck-remote
-./deck-remote install
+./deck-remote
 ```
 
-It prints an address and a six-digit PIN. Open the address on your phone, on the same Wi-Fi, and enter the PIN. Deck Remote starts by itself after a reboot. Everything is installed in your home folder, so SteamOS stays read-only.
+A QR code shows in the terminal, and in the Deck's browser at `http://localhost:8766`. Scan either one with your phone's camera, on the same Wi-Fi. The touchpad opens, already signed in. The QR code holds the PIN, so only show it to people who may control your Deck.
 
-| Command | What it does |
-|---|---|
-| `./deck-remote install` | Install, or update an existing install and keep the PIN |
-| `./deck-remote info` | Show the address and PIN again |
-| `./deck-remote new-pin` | Make a new PIN |
-| `./deck-remote uninstall` | Remove everything |
-| `./deck-remote run --dry-run` | Run in the terminal and only print input events |
+Without a camera, open the address shown next to the QR code and enter the PIN.
 
-After an update, close the page on your phone and open the address in a new tab.
+The terminal prints a line for each thing the phone does, such as `21:04:10  left click`. Typing shows only as a number of characters, never the text.
+
+Press Ctrl+C to stop. The phone loses its connection, and nothing keeps running.
+
+Each start makes a new PIN, so scan the new QR code every time. It saves nothing on the Deck.
 
 ## Troubleshooting
 
 - **The phone can't open the page:** the Deck's firewall may be blocking it. Run `sudo firewall-cmd --permanent --add-port=8765/tcp && sudo firewall-cmd --reload`.
-- **The address stopped working:** the Deck's IP address may have changed. Run `./deck-remote info`, or reserve the address in your router.
+- **The address stopped working:** the Deck's IP address may have changed. Stop `./deck-remote` and start it again for a new QR code. Reserving the address in your router prevents this.
 - **The cursor stutters:** turn off Wi-Fi power management in the Deck's Developer settings, and use 5 GHz.
-- **Anything else:** read the logs with `journalctl --user -u deck-remote -f`.
+- **It says the address is already in use:** another copy is running. Stop that one first.
+- **Anything else:** errors show in the terminal.
 
 Typing covers English letters, numbers and symbols, and expects a US keyboard layout on the Deck.
 
 ## Development
 
-Run these from `src/`:
+Run these from the top of the repo:
 
 ```sh
 go vet ./... && go test ./...
@@ -67,6 +76,12 @@ pip install playwright && playwright install chromium
 go build -o deck-remote . && python3 e2e/run.py
 ```
 
-The browser test drives the real binary in dry-run mode, so it needs port 8765 free but not a Steam Deck.
+`./deck-remote --dry-run` prints mouse and keyboard events instead of sending them. Media and volume buttons still work for real.
 
-[HANDOVER.md](HANDOVER.md) covers the design, the message format, the settings to tune and the optional HTTPS patch.
+The browser test drives the real binary in dry-run mode, so it needs a network connection and ports 8765 and 8766 free, but not a Steam Deck.
+
+Each pull request is checked by GitHub Actions. Each merge that changes the program publishes a new release.
+
+[HANDOVER.md](HANDOVER.md) covers the design, the message format, the settings to tune and how releases are made.
+
+[THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt) has the licences of Go and of the QR code library.

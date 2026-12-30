@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<meta http-equiv="refresh" content="5">
+<title>Deck Remote</title>
+<style>
+:root { --shell: #17212c; --pad: #22303e; --ink: #edf3f8; --dim: #a3b6c8; }
+@media (prefers-color-scheme: light) {
+  :root { --shell: #edf3f8; --pad: #fff; --ink: #17212c; --dim: #45617d; }
+}
+* { box-sizing: border-box; margin: 0; }
+body {
+  min-height: 100vh; display: flex; flex-wrap: wrap; align-items: center; justify-content: center;
+  gap: 32px 56px; padding: 24px; background: var(--shell); color: var(--ink);
+  font: 500 22px/1.4 system-ui, sans-serif;
+}
+img {
+  width: min(100%, 560px, max(280px, 100vh - 48px)); aspect-ratio: 1; border-radius: 26px;
+  background: #fff; image-rendering: pixelated;
+}
+main { width: 560px; max-width: 100%; }
+h1 { font-size: clamp(30px, 4vw, 46px); font-weight: 650; line-height: 1.15; }
+p { margin-top: 14px; color: var(--dim); }
+dl { margin-top: 28px; padding: 22px 24px; border-radius: 26px; background: var(--pad); }
+dt { color: var(--dim); }
+dd { font-weight: 650; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+#address { margin-bottom: 14px; font-size: clamp(20px, 2.8vw, 34px); }
+#pin { font-size: clamp(48px, 6vw, 76px); line-height: 1.1; letter-spacing: .12em; }
+</style>
+</head>
+<body>
+<img src="{{.Picture}}" alt="QR code that opens Deck Remote on your phone and signs it in">
+<main>
+  <h1>Scan with your phone's camera</h1>
+  <p>Your phone must be on the same Wi-Fi as the Deck.</p>
+  <dl>
+    <dt>Or open this address</dt>
+    <dd id="address">{{.URL}}</dd>
+    <dt>and enter the PIN</dt>
+    <dd id="pin">{{.PIN}}</dd>
+  </dl>
+</main>
+</body>
+</html>

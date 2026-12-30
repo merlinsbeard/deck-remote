@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+      - uses: golangci/golangci-lint-action@v10
+        with:
+          version: v2.16.0
+
+  test:
+    needs: lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+      - run: go test -race ./...
+      - uses: actions/setup-python@v7
+        with:
+          python-version: 3.x
+      - run: pip install playwright
+      - run: playwright install --with-deps chromium
+      - run: go build -o deck-remote .
+      - run: python3 e2e/run.py

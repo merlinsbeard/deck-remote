@@ -206,7 +206,7 @@ function connect() {
   ws.onmessage = ({ data }) => {
     const [kind, a, b] = data.split(" ");
     if (kind === "ok") { store.set("pin", pin); show(false); setOnline(true); }
-    else if (kind === "badpin") { pin = null; store.set("pin", null); show(true, "That PIN didn't match. Check it on your Deck."); }
+    else if (kind === "badpin") { if (store.get("pin") === pin) store.set("pin", null); pin = null; show(true, "That PIN didn't match. Check it on your Deck."); }
     else if (kind === "locked") { pin = null; show(true, "Too many wrong PINs. Wait 30 seconds, then try again."); }
     else if (kind === "v") {
       const muted = b === "1";
@@ -224,6 +224,17 @@ function connect() {
     }
   };
 }
+function pinFromAddress() {
+  const scanned = location.hash.match(/^#(\d{6})$/);
+  if (!scanned) return;
+  history.replaceState(null, "", location.pathname);
+  pin = scanned[1];
+  const before = socket;
+  socket = null;
+  if (before) { before.close(); setOnline(false); }
+  connect();
+}
+addEventListener("hashchange", pinFromAddress);
 const send = text => { if (online && socket.readyState === 1) socket.send(text); };
 const buzz = () => navigator.vibrate && navigator.vibrate(8);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) connect(); });
@@ -411,6 +422,7 @@ document.querySelectorAll("[data-send]").forEach(el => {
 });
 
 setOnline(false);
+pinFromAddress();
 show(!pin);
 connect();
 </script>

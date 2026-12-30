@@ -1,4 +1,4 @@
-package main
+package deck
 
 import (
 	"bytes"
@@ -30,7 +30,10 @@ var (
 	volumeKeys = map[string]uint16{"up": 115, "down": 114, "mute": 113}
 )
 
-const keyCtrl = 29
+const (
+	keyCtrl  = 29
+	closedFD = -2
+)
 
 type event struct {
 	kind, code uint16
@@ -58,7 +61,7 @@ func newDevice(name string, product uint16, keys, rels []uint16, dryRun bool) (*
 		return nil, fmt.Errorf("can't open /dev/uinput: %w", err)
 	}
 	fail := func(err error) (*device, error) {
-		syscall.Close(fd)
+		_ = syscall.Close(fd)
 		return nil, fmt.Errorf("can't create %s: %w", name, err)
 	}
 	type bit struct{ request, value uintptr }
@@ -94,6 +97,9 @@ func newDevice(name string, product uint16, keys, rels []uint16, dryRun bool) (*
 }
 
 func (d *device) emit(events ...event) {
+	if d.fd == closedFD {
+		return
+	}
 	if d.fd < 0 {
 		fmt.Printf("[%s] %v\n", d.name, events)
 		return
@@ -101,17 +107,17 @@ func (d *device) emit(events ...event) {
 	var buf bytes.Buffer
 	for _, e := range append(events, event{evSyn, 0, 0}) {
 		buf.Write(make([]byte, 16))
-		binary.Write(&buf, binary.LittleEndian, e)
+		_ = binary.Write(&buf, binary.LittleEndian, e)
 	}
-	syscall.Write(d.fd, buf.Bytes())
+	_, _ = syscall.Write(d.fd, buf.Bytes())
 }
 
 func (d *device) close() {
 	if d.fd >= 0 {
-		ioctl(d.fd, uiDevDestroy, 0)
-		syscall.Close(d.fd)
-		d.fd = -1
+		_ = ioctl(d.fd, uiDevDestroy, 0)
+		_ = syscall.Close(d.fd)
 	}
+	d.fd = closedFD
 }
 
 type input struct {
