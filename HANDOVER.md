@@ -6,7 +6,7 @@ A phone-browser remote for a Steam Deck. One Go binary runs on the Deck, serves 
 
 **First iteration finished on 30 December 2026.** Ben is using it on his Deck, typing from his phone included, and called it a good first iteration. There are no known open bugs in that version.
 
-**Second iteration built on 31 December 2026.** `./deck-remote` now starts the remote and shows a QR code that signs the phone in, and Ctrl+C stops it. The terminal prints what the phone does. GitHub Actions checks each pull request and publishes releases. This iteration has only run on a Mac with `--dry-run`, never on a Deck or with a real phone.
+**Second iteration built on 31 December 2026.** `./deck-remote` now starts the remote and shows a QR code that signs the phone in, and Ctrl+C stops it. The terminal prints what the phone does. GitHub Actions checks each pull request and publishes releases. This iteration has only run with `--dry-run`, on a Mac and on GitHub's machines, never on a Deck or with a real phone.
 
 The one open decision is encryption. Ben asked for it, then stopped that work to get a working version first, and hasn't said yet whether to go ahead. The code is written and tested, but it isn't in this version. See [Encryption](#encryption-optional-not-included).
 
@@ -314,7 +314,7 @@ The code has no comments, so the reasons live here.
 - **Not known:** which phone and browser he uses, whether he uses Desktop or Game Mode, and whether he has tried the speed slider, swipe typing, autocorrect or each media button.
 - **On a Mac with `--dry-run` only:** everything in the second iteration. That covers sessions, both QR codes, signing in by scanning, the action log and Ctrl+C, in Chromium and with stand-ins for `systemctl` and `xdg-open`. OpenCV read the QR codes. No phone has.
 - **In tests only:** event sizes and codes against the Linux headers, burst smoothing, Ctrl handling, key mapping, and the full page in a phone-sized Chromium.
-- **Not checked:** the downloaded program on a Deck, stopping a real service, whether the QR page opens in Game Mode, the pipelines on GitHub, a real terminal paused with Ctrl+S (a test with a stand-in terminal shows that the log doesn't hold up the phone, but a dry run still waits, because it prints its events), the automatic zoom reset on a real phone, and Android's back button with the keyboard open. The keyboard button may need two taps after that.
+- **Not checked:** the downloaded program on a Deck, stopping a real service, whether the QR page opens in Game Mode, the release pipeline on GitHub, a real terminal paused with Ctrl+S (a test with a stand-in terminal shows that the log doesn't hold up the phone, but a dry run still waits, because it prints its events), the automatic zoom reset on a real phone, and Android's back button with the keyboard open. The keyboard button may need two taps after that.
 
 ## Encryption (optional, not included)
 
@@ -365,6 +365,7 @@ Test it on his actual phone before relying on it. If he has a domain, a real cer
 - There are no Ctrl or Alt shortcuts.
 - The QR code holds the PIN. Anyone who can see the Deck's screen, or a photo of it, can sign in until `new-pin`.
 - The phone's browsing history can keep the scanned address, with the PIN in it. This was seen in Chromium and not checked in Safari. `new-pin` makes that PIN useless.
+- Another website that knows the Deck's address can open the phone page with wrong PINs after the `#`, and block sign-in for 30 seconds. It can't read the PIN or erase the stored one.
 - Stop the session before you run `install`. Otherwise the service can't open port 8765, and creates and removes its input devices every 3 seconds until the session stops.
 - Two phones used at the same moment print many short lines, because their actions interrupt each other's bursts.
 - The Deck's address can change. A session doesn't follow it: stop it and start it again. For the service, run `info` again. Reserving the address in the router avoids both.
