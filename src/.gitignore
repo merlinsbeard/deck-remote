@@ -1,0 +1,3 @@
+/deck-remote
+*.tar.gz
+__pycache__/

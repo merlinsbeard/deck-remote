@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#17212c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Deck Remote</title>
+<style>
+:root {
+  --shell: #17212c; --pad: #22303e; --key: #31455a; --press: #45617d;
+  --ink: #edf3f8; --dim: #a3b6c8; --lamp: #ffc861;
+  --gap: 10px;
+}
+* { box-sizing: border-box; margin: 0; -webkit-tap-highlight-color: transparent; }
+[hidden] { display: none !important; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
+body {
+  background: var(--shell); color: var(--ink);
+  font: 500 17px/1.3 system-ui, sans-serif;
+  touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+}
+button { font: inherit; color: inherit; border: 0; background: var(--key); touch-action: none; }
+button:active, button.down { background: var(--press); }
+:focus-visible { outline: 3px solid var(--lamp); outline-offset: -3px; }
+.zoomed, .zoomed * { touch-action: pinch-zoom !important; }
+svg { width: 30px; height: 30px; fill: currentColor; display: block; margin: auto; }
+
+#remote {
+  height: var(--height, 100dvh); display: grid; gap: 18px;
+  grid-template-rows: minmax(0, 1fr); grid-auto-rows: auto;
+  padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
+           max(14px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+}
+#touch { position: relative; display: grid; grid-template-rows: minmax(0, 1fr) 84px; gap: 3px; }
+#pad {
+  position: relative; overflow: hidden; background: var(--pad);
+  border-radius: 26px 26px 4px 4px;
+}
+#glow {
+  position: absolute; left: -110px; top: -110px; width: 220px; height: 220px;
+  background: radial-gradient(closest-side, rgba(255,200,97,.34), transparent);
+  opacity: 0; transition: opacity .35s; pointer-events: none;
+}
+#pad.touched #glow { opacity: 1; transition: none; }
+#status {
+  position: absolute; left: 20px; top: 16px; display: flex; align-items: center; gap: 9px;
+  color: var(--dim); font-size: 15px; pointer-events: none;
+}
+#status::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: #64788b; }
+.online #status::before { background: var(--lamp); }
+#hint {
+  position: absolute; left: 20px; right: 20px; bottom: 18px; color: var(--dim);
+  font-size: 15px; pointer-events: none; transition: opacity .3s;
+}
+.used #hint { opacity: 0; }
+#tools { position: absolute; top: 8px; right: 8px; display: flex; gap: 6px; }
+#tools button { width: 54px; height: 48px; border-radius: 18px; }
+#tools svg { width: 26px; height: 26px; }
+[aria-pressed=true] { background: var(--lamp); color: #22190a; }
+
+#typing { display: grid; gap: var(--gap); }
+#keys { position: relative; }
+#field {
+  position: absolute; inset: 0; width: 100%; height: 100%; border: 0; padding: 0; opacity: 0;
+  pointer-events: none; font-size: 24px; color: transparent; caret-color: transparent; background: none;
+}
+#keys { display: grid; grid-template-columns: 1.3fr 1.3fr repeat(4, 1fr); gap: 6px; }
+#keys button { height: 46px; border-radius: 14px; font-size: 16px; }
+#keys svg { width: 24px; height: 24px; }
+.typing #media, .typing #hint { display: none; }
+.typing #remote { gap: 12px; }
+.typing #touch { grid-template-rows: minmax(0, 1fr) 54px; }
+#note { color: var(--dim); font-size: 15px; }
+
+#speed { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; padding: 0 8px; }
+#speed output { font-variant-numeric: tabular-nums; }
+#speed input { grid-column: 1 / -1; width: 100%; height: 44px; margin: 0; accent-color: var(--lamp); }
+
+#clicks { display: grid; grid-template-columns: 1fr 76px 1fr; gap: 3px; }
+#clicks button { border-radius: 4px; }
+#clicks button:first-child { border-radius: 4px 4px 4px 26px; }
+#clicks button:last-child { border-radius: 4px 4px 26px 4px; }
+
+#side { display: grid; gap: 18px; }
+#media { display: grid; gap: var(--gap); }
+.row { display: grid; grid-template-columns: 1fr 1.5fr 1fr; gap: var(--gap); }
+.row button { height: 66px; border-radius: 33px; }
+#mute { position: relative; overflow: hidden; font-variant-numeric: tabular-nums; }
+#level {
+  position: absolute; inset: 0; transform-origin: left; transform: scaleX(0);
+  background: rgba(255,200,97,.3); transition: transform .15s;
+}
+#mute span { position: relative; }
+.muted #level { background: rgba(163,182,200,.16); }
+
+#login {
+  height: 100dvh; display: flex; flex-direction: column; justify-content: center; gap: 14px;
+  max-width: 340px; margin: auto; padding: 24px;
+}
+#login h1 { font-size: 26px; font-weight: 650; line-height: 1.2; }
+#login p { color: var(--dim); min-height: 1.3em; }
+#login input {
+  width: 100%; height: 64px; border: 0; border-radius: 16px; background: var(--pad);
+  color: var(--ink); font: 600 30px system-ui, sans-serif; letter-spacing: .28em;
+  text-align: center; font-variant-numeric: tabular-nums; user-select: text; -webkit-user-select: text;
+}
+#login button { height: 58px; border-radius: 29px; background: var(--lamp); color: #22190a; font-weight: 650; }
+
+@media (orientation: landscape) and (max-height: 560px) {
+  #remote { grid-template: minmax(0, 1fr) / minmax(0, 1fr) minmax(220px, 32%); grid-auto-flow: column; }
+  #side { align-content: center; }
+  .typing #keys { grid-template-columns: repeat(3, 1fr); }
+  .typing #keys button { height: 40px; }
+  #touch { grid-template-rows: minmax(0, 1fr) 64px; }
+  #login { justify-content: flex-start; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<form id="login" hidden>
+  <h1>Enter the PIN from your Deck</h1>
+  <input id="pin" inputmode="numeric" autocomplete="off" maxlength="6" pattern="[0-9]{6}" required aria-label="PIN">
+  <button>Connect</button>
+  <p id="loginmsg" role="status"></p>
+</form>
+
+<main id="remote" hidden>
+  <section id="touch">
+    <div id="pad" aria-label="Touchpad">
+      <div id="glow"></div>
+      <div id="status" role="status">Connecting</div>
+      <div id="hint">Tap to click. Two fingers to scroll, pinch to zoom, or tap for right click. Hold Left and move to drag.</div>
+    </div>
+    <div id="tools">
+      <button id="speedbtn" aria-pressed="false" aria-label="Pointer speed"><svg viewBox="0 0 24 24"><path d="M3 6h9.2a3 3 0 0 1 5.6 0H21v2h-3.2a3 3 0 0 1-5.6 0H3zM3 16h3.2a3 3 0 0 1 5.6 0H21v2h-9.2a3 3 0 0 1-5.6 0H3z"/></svg></button>
+      <button id="typebtn" aria-pressed="false" aria-label="Keyboard"><svg viewBox="0 0 24 24"><path fill-rule="evenodd" d="M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM5 8v2h2V8zM9 8v2h2V8zM13 8v2h2V8zM17 8v2h2V8zM5 11.5v2h2v-2zM9 11.5v2h2v-2zM13 11.5v2h2v-2zM17 11.5v2h2v-2zM7.5 15v2h9v-2z"/></svg></button>
+    </div>
+    <div id="clicks">
+      <button data-button="l">Left</button>
+      <button data-button="esc" aria-label="Escape">Esc</button>
+      <button data-button="r">Right</button>
+    </div>
+  </section>
+  <div id="side">
+  <section id="speed" hidden>
+    <label for="slider">Pointer speed</label><output id="speedval" for="slider"></output>
+    <input id="slider" type="range" min="0.4" max="4" step="0.1">
+  </section>
+  <section id="typing" hidden>
+    <p id="note" role="status" hidden></p>
+    <div id="keys">
+      <input id="field" tabindex="-1" aria-label="Type on your Deck" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="enter">
+      <button data-button="tab">Tab</button>
+      <button data-button="backspace" aria-label="Backspace"><svg viewBox="0 0 24 24"><path fill-rule="evenodd" d="M8 5h13v14H8l-6-7zM11 8.2l-1.3 1.3L12.2 12l-2.500 2.500L11 15.800l2.500-2.500 2.500 2.500 1.3-1.3-2.5-2.5 2.5-2.5L16 8.2l-2.500 2.500z"/></svg></button>
+      <button data-button="left" aria-label="Arrow left"><svg viewBox="0 0 24 24"><path d="M15 6v12l-8-6z"/></svg></button>
+      <button data-button="up" aria-label="Arrow up"><svg viewBox="0 0 24 24"><path d="M6 15h12l-6-8z"/></svg></button>
+      <button data-button="down" aria-label="Arrow down"><svg viewBox="0 0 24 24"><path d="M6 9h12l-6 8z"/></svg></button>
+      <button data-button="right" aria-label="Arrow right"><svg viewBox="0 0 24 24"><path d="M9 6v12l8-6z"/></svg></button>
+    </div>
+  </section>
+  <section id="media">
+    <div class="row">
+      <button data-send="k prev" aria-label="Previous"><svg viewBox="0 0 24 24"><path d="M5 5h2.6v14H5zM20 5v14L9 12z"/></svg></button>
+      <button data-send="k playpause" aria-label="Play or pause"><svg viewBox="0 0 24 24"><path d="M2.5 5v14L12 12zM14 5h3v14h-3zM19 5h3v14h-3z"/></svg></button>
+      <button data-send="k next" aria-label="Next"><svg viewBox="0 0 24 24"><path d="M16.4 5H19v14h-2.6zM4 5v14l11-7z"/></svg></button>
+    </div>
+    <div class="row">
+      <button data-send="v down" data-repeat aria-label="Volume down"><svg viewBox="0 0 24 24"><path d="M5 10.7h14v2.6H5z"/></svg></button>
+      <button data-send="v mute" id="mute" aria-label="Mute or unmute"><div id="level"></div><span id="voltext">Mute</span></button>
+      <button data-send="v up" data-repeat aria-label="Volume up"><svg viewBox="0 0 24 24"><path d="M5 10.7h5.7V5h2.6v5.7H19v2.6h-5.7V19h-2.6v-5.7H5z"/></svg></button>
+    </div>
+  </section>
+  </div>
+</main>
+
+<script>
+const POINTER = 1.6;
+const SCROLL = 1;
+const ZOOM = 0.14;
+const $ = id => document.getElementById(id);
+const store = {
+  get(name) { try { return localStorage.getItem(name); } catch { return null; } },
+  set(name, v) { try { v ? localStorage.setItem(name, v) : localStorage.removeItem(name); } catch {} }
+};
+let pin = store.get("pin"), socket = null, online = false, retry = 0;
+
+function show(login, message = "") {
+  $("login").hidden = !login;
+  $("remote").hidden = login;
+  $("loginmsg").textContent = message;
+}
+function setOnline(on) {
+  online = on;
+  document.body.classList.toggle("online", on);
+  $("status").textContent = on ? "Connected" : "Looking for your Deck";
+}
+function connect() {
+  clearTimeout(retry);
+  if (!pin || (socket && socket.readyState < 2)) return;
+  const ws = socket = new WebSocket("ws://" + location.host + "/ws");
+  ws.onopen = () => ws.send("a " + pin);
+  ws.onmessage = ({ data }) => {
+    const [kind, a, b] = data.split(" ");
+    if (kind === "ok") { store.set("pin", pin); show(false); setOnline(true); }
+    else if (kind === "badpin") { pin = null; store.set("pin", null); show(true, "That PIN didn't match. Check it on your Deck."); }
+    else if (kind === "locked") { pin = null; show(true, "Too many wrong PINs. Wait 30 seconds, then try again."); }
+    else if (kind === "v") {
+      const muted = b === "1";
+      $("mute").classList.toggle("muted", muted);
+      $("level").style.transform = `scaleX(${Math.min(a, 100) / 100})`;
+      $("voltext").textContent = muted ? "Muted" : a + "%";
+    }
+  };
+  ws.onclose = () => {
+    if (ws !== socket) return;
+    socket = null; setOnline(false);
+    if (pin) {
+      if (!$("login").hidden) $("loginmsg").textContent = "Can't reach your Deck. Trying again.";
+      retry = setTimeout(connect, 1200);
+    }
+  };
+}
+const send = text => { if (online && socket.readyState === 1) socket.send(text); };
+const buzz = () => navigator.vibrate && navigator.vibrate(8);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) connect(); });
+$("login").onsubmit = e => { e.preventDefault(); pin = $("pin").value; $("pin").value = ""; $("loginmsg").textContent = "Connecting"; connect(); };
+document.addEventListener("contextmenu", e => e.preventDefault());
+
+let pointer = Math.min(4, Math.max(0.4, +store.get("speed") || POINTER));
+function showSpeed() { $("slider").value = pointer; $("speedval").textContent = pointer.toFixed(1) + "×"; }
+$("slider").oninput = () => { pointer = +$("slider").value; store.set("speed", String(pointer)); showSpeed(); };
+showSpeed();
+
+const field = $("field"), MARK = "\u200b";
+const PLAIN = { "\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"', "\u2013": "-", "\u2014": "--", "\u2026": "...", "\u00a0": " ", "\n": " ", "\t": " " };
+let typed = "";
+function type(text) { for (let i = 0; i < text.length; i += 100) send("t " + text.slice(i, i + 100)); }
+function resetField(text = "") {
+  typed = text; field.value = MARK + text;
+}
+function freshField() { if (typed) resetField(); }
+function readField() {
+  if (!online) return;
+  const raw = field.value, marked = raw.startsWith(MARK), skipped = new Set();
+  let now = "";
+  for (const c of raw.replaceAll(MARK, "")) {
+    const plain = PLAIN[c] ?? c;
+    if (/^[ -~]+$/.test(plain)) now += plain; else skipped.add(c);
+  }
+  let same = 0;
+  while (same < typed.length && typed[same] === now[same]) same++;
+  if (!marked && !typed && !now) type("\b");
+  else type("\b".repeat(typed.length - same) + now.slice(same));
+  if (marked) typed = now; else resetField(now);
+  $("note").hidden = !skipped.size;
+  $("note").textContent = "Can't type " + [...skipped].join(" ") + " on the Deck";
+}
+field.addEventListener("input", readField);
+field.addEventListener("keydown", e => {
+  if (e.key !== "Enter") return;
+  e.preventDefault(); readField(); type("\n"); resetField(); $("note").hidden = true;
+});
+resetField();
+
+function panel(name) {
+  for (const [id, button] of [["typing", "typebtn"], ["speed", "speedbtn"]]) {
+    $(id).hidden = id !== name;
+    $(button).setAttribute("aria-pressed", id === name);
+  }
+  document.body.classList.toggle("typing", name === "typing");
+  if (name === "typing") field.focus({ preventScroll: true }); else { field.blur(); resetField(); $("note").hidden = true; }
+}
+$("typebtn").onclick = () => panel($("typing").hidden ? "typing" : "");
+$("speedbtn").onclick = () => panel($("speed").hidden ? "speed" : "");
+field.addEventListener("blur", () => setTimeout(() => {
+  if (!$("typing").hidden && !document.hidden && document.activeElement !== field) panel("");
+}, 250));
+document.addEventListener("mousedown", e => { if (!e.target.closest("input, label")) e.preventDefault(); });
+if (window.visualViewport) {
+  const fit = () => {
+    if (visualViewport.scale > 1.01) return;
+    $("remote").style.setProperty("--height", visualViewport.height + "px");
+    $("remote").style.transform = visualViewport.offsetTop ? `translateY(${visualViewport.offsetTop}px)` : "";
+  };
+  visualViewport.addEventListener("resize", fit);
+  visualViewport.addEventListener("scroll", fit);
+}
+
+const zoomedIn = () => !!window.visualViewport && visualViewport.scale > 1.01;
+const viewport = document.querySelector("meta[name=viewport]"), noZoom = viewport.content;
+function undoZoom() {
+  document.body.classList.toggle("zoomed", zoomedIn());
+  if (!zoomedIn()) return;
+  viewport.content = "width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1";
+  setTimeout(() => { viewport.content = noZoom; }, 150);
+}
+for (const wait of [0, 300, 1000, 2500]) setTimeout(undoZoom, wait);
+addEventListener("pageshow", undoZoom);
+if (window.visualViewport) visualViewport.addEventListener("resize", () =>
+  document.body.classList.toggle("zoomed", zoomedIn()));
+for (const name of ["gesturestart", "gesturechange", "dblclick"])
+  document.addEventListener(name, e => { if (!zoomedIn()) e.preventDefault(); });
+const noTap = el => el.addEventListener("touchstart", e => { if (!zoomedIn()) e.preventDefault(); }, { passive: false });
+
+const pad = $("pad"), fingers = new Map();
+noTap(pad);
+let most = 0, travel = 0, began = 0, scrolling = false;
+let move = [0, 0], wheel = [0, 0], frame = 0, speed = 0, lastTime = 0;
+let gesture = "", start = null, last2 = null, zoomed = 0;
+
+function pair() {
+  const [a, b] = [...fingers.values()];
+  return { x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2, gap: Math.max(30, Math.hypot(a[0] - b[0], a[1] - b[1])) };
+}
+function twoFingers() {
+  if (zoomedIn()) return;
+  const now = pair();
+  if (!gesture) {
+    const slid = Math.hypot(now.x - start.x, now.y - start.y), spread = Math.abs(now.gap - start.gap);
+    if (spread > 16 && spread > slid * 1.5) gesture = "zoom";
+    else if (slid > 6 && slid > spread * 0.7) gesture = "scroll";
+    else return;
+  }
+  if (gesture === "scroll") {
+    wheel[0] -= (now.x - last2.x) * 4 * SCROLL; wheel[1] += (now.y - last2.y) * 4 * SCROLL;
+  } else {
+    zoomed += Math.log(now.gap / last2.gap);
+    const steps = Math.trunc(zoomed / ZOOM);
+    if (steps) { send("z " + steps); zoomed -= steps * ZOOM; }
+  }
+  last2 = now;
+}
+function flush() {
+  frame = 0;
+  if (scrolling && fingers.size === 2) twoFingers();
+  for (const [sum, code] of [[move, "m"], [wheel, "s"]]) {
+    const x = Math.trunc(sum[0]), y = Math.trunc(sum[1]);
+    if (x || y) { send(`${code} ${x} ${y}`); sum[0] -= x; sum[1] -= y; }
+  }
+}
+function glow(e) {
+  const box = pad.getBoundingClientRect();
+  $("glow").style.transform = `translate(${e.clientX - box.left}px, ${e.clientY - box.top}px)`;
+}
+pad.addEventListener("pointerdown", e => {
+  if (!fingers.size) { most = 0; travel = 0; began = e.timeStamp; scrolling = false; move = [0, 0]; wheel = [0, 0]; speed = 0; lastTime = began; }
+  fingers.set(e.pointerId, [e.clientX, e.clientY]);
+  most = Math.max(most, fingers.size);
+  if (fingers.size > 1) scrolling = true;
+  if (fingers.size === 2) { gesture = ""; zoomed = 0; start = last2 = pair(); }
+  try { pad.setPointerCapture(e.pointerId); } catch {}
+  pad.classList.add("touched"); glow(e);
+});
+pad.addEventListener("pointermove", e => {
+  const last = fingers.get(e.pointerId);
+  if (!last) return;
+  const dx = e.clientX - last[0], dy = e.clientY - last[1];
+  last[0] = e.clientX; last[1] = e.clientY;
+  travel += Math.hypot(dx, dy);
+  glow(e);
+  if (travel < 5) return;
+  document.body.classList.add("used");
+  if (!scrolling) {
+    const ms = e.timeStamp - lastTime;
+    if (ms > 0) speed += (Math.hypot(dx, dy) / ms - speed) * (1 - Math.exp(-ms / 40));
+    const gain = pointer * (1 + Math.min(speed / 1.5, 1.2));
+    move[0] += dx * gain; move[1] += dy * gain;
+  }
+  lastTime = e.timeStamp;
+  frame ||= requestAnimationFrame(flush);
+});
+function lift(e) {
+  if (fingers.size === 2 && fingers.has(e.pointerId) && frame) { cancelAnimationFrame(frame); flush(); }
+  if (!fingers.delete(e.pointerId) || fingers.size) return;
+  pad.classList.remove("touched");
+  if (e.type === "pointerup" && e.timeStamp - began < 260 && travel < 12 && most < 3) {
+    send(most === 2 ? "c r" : "c l"); buzz(); freshField();
+  }
+}
+pad.addEventListener("pointerup", lift);
+pad.addEventListener("pointercancel", lift);
+
+function pressable(el, down, up) {
+  let finger = null;
+  noTap(el);
+  const end = e => { if (e.pointerId === finger) { finger = null; el.classList.remove("down"); up(); } };
+  el.addEventListener("pointerdown", e => {
+    if (finger !== null) return;
+    finger = e.pointerId;
+    try { el.setPointerCapture(finger); } catch {}
+    el.classList.add("down"); buzz(); down();
+  });
+  el.addEventListener("pointerup", end);
+  el.addEventListener("pointercancel", end);
+  el.addEventListener("click", e => { if (!e.detail && !e.pointerType) { down(); up(); } });
+}
+document.querySelectorAll("[data-button]").forEach(el =>
+  pressable(el, () => { send(`b ${el.dataset.button} 1`); freshField(); }, () => send(`b ${el.dataset.button} 0`)));
+document.querySelectorAll("[data-send]").forEach(el => {
+  let timer = 0;
+  pressable(el, () => {
+    send(el.dataset.send);
+    if ("repeat" in el.dataset) timer = setTimeout(function again() {
+      send(el.dataset.send); timer = setTimeout(again, 130);
+    }, 400);
+  }, () => clearTimeout(timer));
+});
+
+setOnline(false);
+show(!pin);
+connect();
+</script>
+</body>
+</html>

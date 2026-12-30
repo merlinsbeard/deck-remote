@@ -1,0 +1,8 @@
+#!/bin/bash
+f=$E2E_DIR/vol; [ -f "$f" ] || echo "40 0" > "$f"; read -r v m < "$f"
+case "$1" in
+  get-volume) printf 'Volume: %d.%02d%s\n' $((v/100)) $((v%100)) "$([ "$m" = 1 ] && echo ' [MUTED]')" ;;
+  set-mute)   if [ "$3" = toggle ]; then m=$((1-m)); else m=0; fi; echo "$v $m" > "$f" ;;
+  set-volume) if [[ "$*" == *+ ]]; then v=$((v+5)); else v=$((v-5)); fi
+              ((v>100)) && v=100; ((v<0)) && v=0; echo "$v $m" > "$f" ;;
+esac

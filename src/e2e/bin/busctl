@@ -1,0 +1,7 @@
+#!/bin/bash
+echo "$*" >> "$E2E_DIR/calls"
+case "$*" in
+  *" list "*) echo "org.freedesktop.DBus 1 x"; echo "org.mpris.MediaPlayer2.vlc 5 vlc"; echo "org.mpris.MediaPlayer2.firefox.i1 6 firefox" ;;
+  *get-property*firefox*) echo 's "Playing"' ;;
+  *get-property*) echo 's "Paused"' ;;
+esac
