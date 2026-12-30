@@ -72,7 +72,7 @@ index 133119e..bdb1be0 100644
  finally:
      server.terminate()
 diff --git a/main.go b/main.go
-index f875ad5..17f78e5 100644
+index db6c75b..93c3679 100644
 --- a/main.go
 +++ b/main.go
 @@ -4,6 +4,8 @@ import (
@@ -115,7 +115,7 @@ index f875ad5..17f78e5 100644
  	if conn, err := net.Dial("udp4", "192.0.2.1:9"); err == nil {
 -		fmt.Printf("\n  On your phone, open:  http://%s:%s\n", conn.LocalAddr().(*net.UDPAddr).IP, port)
 +		ip = conn.LocalAddr().(*net.UDPAddr).IP
- 		conn.Close()
+ 		_ = conn.Close()
 +		fmt.Printf("\n  On your phone, open:  https://%s:%s\n", ip, port)
  	} else {
  		fmt.Println("\n  The Deck isn't on Wi-Fi yet. Connect it, then run: ./deck-remote info")
@@ -136,7 +136,7 @@ index f875ad5..17f78e5 100644
 @@ -211,7 +226,8 @@ func uninstall() error {
  		}
  	}
- 	systemctl("daemon-reload")
+ 	_ = systemctl("daemon-reload")
 -	fmt.Printf("Removed. If you opened the firewall port, close it with:\n"+
 +	fmt.Println("Removed. If you installed the Deck Remote certificate on your phone, delete it there too.")
 +	fmt.Printf("If you opened the firewall port, close it with:\n"+
@@ -232,7 +232,7 @@ index f1d79c1..a63a6b7 100644
    const fit = () => {
      if (visualViewport.scale > 1.01) return;
 diff --git a/server.go b/server.go
-index dc23c14..ccac134 100644
+index 7f30af7..4dab0d1 100644
 --- a/server.go
 +++ b/server.go
 @@ -26,6 +26,7 @@ const (
@@ -255,7 +255,7 @@ index dc23c14..ccac134 100644
  	go s.work()
  	go func() {
 @@ -59,7 +60,17 @@ func (s *server) routes() http.Handler {
- 		w.Write(page)
+ 		_, _ = w.Write(page)
  	})
  	mux.HandleFunc("GET /ws", s.websocket)
 -	return mux

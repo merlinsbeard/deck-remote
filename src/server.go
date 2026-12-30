@@ -56,7 +56,7 @@ func (s *server) routes() http.Handler {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Frame-Options", "DENY")
-		w.Write(page)
+		_, _ = w.Write(page)
 	})
 	mux.HandleFunc("GET /ws", s.websocket)
 	return mux
@@ -72,9 +72,9 @@ type client struct {
 func (c *client) write(opcode byte, payload []byte) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.conn.SetWriteDeadline(time.Now().Add(3 * time.Second))
+	_ = c.conn.SetWriteDeadline(time.Now().Add(3 * time.Second))
 	if _, err := c.conn.Write(append([]byte{0x80 | opcode, byte(len(payload))}, payload...)); err != nil {
-		c.conn.Close()
+		_ = c.conn.Close()
 	}
 }
 
@@ -82,7 +82,7 @@ func (c *client) send(text string) { c.write(1, []byte(text)) }
 
 func (c *client) receive() (string, error) {
 	for {
-		c.conn.SetReadDeadline(time.Now().Add(12 * time.Second))
+		_ = c.conn.SetReadDeadline(time.Now().Add(12 * time.Second))
 		var head [6]byte
 		if _, err := io.ReadFull(c.rd, head[:]); err != nil {
 			return "", err
@@ -124,9 +124,9 @@ func (s *server) websocket(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	sum := sha1.Sum([]byte(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
-	io.WriteString(conn, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n"+
+	_, _ = io.WriteString(conn, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n"+
 		"Connection: Upgrade\r\nSec-WebSocket-Accept: "+
 		base64.StdEncoding.EncodeToString(sum[:])+"\r\n\r\n")
 

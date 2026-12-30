@@ -15,7 +15,7 @@ func capture(t *testing.T) (*input, func() []int32) {
 	}
 	fd := int(w.Fd())
 	return &input{mouse: &device{"m", fd}, keys: &device{"k", fd}}, func() (codes []int32) {
-		w.Close()
+		_ = w.Close()
 		buf := make([]byte, 24)
 		for {
 			if n, _ := r.Read(buf); n < 24 {
@@ -83,7 +83,7 @@ func TestCtrlIsReleased(t *testing.T) {
 	s.button("l", true)
 	s.zoom(1)
 	time.Sleep(300 * time.Millisecond)
-	w.Close()
+	_ = w.Close()
 	var got []event
 	buf := make([]byte, 24)
 	for {

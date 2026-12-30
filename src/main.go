@@ -65,7 +65,7 @@ func main() {
 		err = printInfo()
 	case "new-pin":
 		if err = os.Remove(pinPath); err == nil || errors.Is(err, os.ErrNotExist) {
-			systemctl("try-restart", "deck-remote.service")
+			_ = systemctl("try-restart", "deck-remote.service")
 			err = printInfo()
 		}
 	case "run":
@@ -140,7 +140,7 @@ func printInfo() error {
 	}
 	if conn, err := net.Dial("udp4", "192.0.2.1:9"); err == nil {
 		fmt.Printf("\n  On your phone, open:  http://%s:%s\n", conn.LocalAddr().(*net.UDPAddr).IP, port)
-		conn.Close()
+		_ = conn.Close()
 	} else {
 		fmt.Println("\n  The Deck isn't on Wi-Fi yet. Connect it, then run: ./deck-remote info")
 	}
@@ -204,13 +204,13 @@ func install() error {
 }
 
 func uninstall() error {
-	systemctl("disable", "--now", "deck-remote.service")
+	_ = systemctl("disable", "--now", "deck-remote.service")
 	for _, path := range []string{unitPath, filepath.Dir(appPath), filepath.Dir(pinPath)} {
 		if err := os.RemoveAll(path); err != nil {
 			return err
 		}
 	}
-	systemctl("daemon-reload")
+	_ = systemctl("daemon-reload")
 	fmt.Printf("Removed. If you opened the firewall port, close it with:\n"+
 		"  sudo firewall-cmd --permanent --remove-port=%s/tcp && sudo firewall-cmd --reload\n", port)
 	return nil
