@@ -246,7 +246,7 @@ The code has no comments, so the reasons live here.
 - `terminalQR` sets black and white itself (256-colour 16 and 231). Otherwise a light terminal theme shows the code inverted, and some phones can't read that. One character holds two squares, one above the other.
 - The QR page reloads itself every 5 seconds. The Deck's browser stays open after Ctrl+C, and a tab from an earlier start would otherwise keep showing its dead QR code and PIN next to the new one.
 - The picture on the QR page is a `data:` address inside the page. It is passed as `template.URL`, because Go's templates block `data:` addresses otherwise.
-- `openBrowser` uses `Setsid`. Otherwise Ctrl+C in the terminal would also reach the browser and close it. If there is no `xdg-open`, it prints the page's address.
+- `openBrowser` uses `Setsid`. Otherwise Ctrl+C in the terminal would also reach the browser and close it. Its errors are ignored, because the terminal always prints the page's address. `xdg-open` can also start and then fail, for example over SSH.
 - `_ =` marks an error that is ignored on purpose. The linter's `errcheck` stays on, so a new ignored error is still found. One of them can hide a real failure: a failed write to `/dev/uinput`.
 
 **Action log (`internal/phone/actions.go`)**

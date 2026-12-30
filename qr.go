@@ -3,7 +3,6 @@ package main
 import (
 	_ "embed"
 	"encoding/base64"
-	"fmt"
 	"html/template"
 	"net"
 	"net/http"
@@ -75,7 +74,5 @@ func qrPage(url, pin string, code *qr.Code) http.Handler {
 func openBrowser(url string) {
 	browser := exec.Command("xdg-open", url)
 	browser.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := browser.Start(); err != nil {
-		fmt.Printf("  To show the QR code in the Deck's browser, open:  %s\n\n", url)
-	}
+	_ = browser.Start()
 }

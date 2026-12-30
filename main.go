@@ -75,8 +75,9 @@ func run() error {
 	}
 	s := phone.NewServer(d, pin, os.Stdout)
 	go func() { failed <- serve(listener, s.Routes()) }()
-	fmt.Printf("\n%s\n  On your phone, open:  %s\n  PIN:                  %s\n\n", terminalQR(code), url, pin)
-	openBrowser("http://localhost:" + qrPort)
+	qrURL := "http://localhost:" + qrPort
+	fmt.Printf("\n%s\n  On your phone, open:  %s\n  PIN:                  %s\n  QR code on the Deck:  %s\n\n", terminalQR(code), url, pin, qrURL)
+	openBrowser(qrURL)
 	select {
 	case err = <-failed:
 	case <-stop:
