@@ -28,10 +28,15 @@ var (
 		"up": 103, "left": 105, "right": 106, "down": 108}
 	mediaKeys  = map[string]uint16{"playpause": 164, "next": 163, "prev": 165}
 	volumeKeys = map[string]uint16{"up": 115, "down": 114, "mute": 113}
+	shortcuts  = map[string][2]uint16{"copy": {keyCtrl, 110}, "paste": {keyCtrl, 47},
+		"prevtab": {keyCtrl, 104}, "nexttab": {keyCtrl, 109},
+		"zoomin": {keyCtrl, 13}, "zoomout": {keyCtrl, 12}, "zoomreset": {keyCtrl, 11},
+		"closetab": {keyCtrl, 17}, "closewindow": {keyAlt, 62}}
 )
 
 const (
 	keyCtrl  = 29
+	keyAlt   = 56
 	closedFD = -2
 )
 
@@ -126,12 +131,7 @@ type input struct {
 	wheel       [2]int32
 }
 
-func newInput(dryRun bool) (*input, error) {
-	mouse, err := newDevice("Deck Remote Mouse", 1, []uint16{buttons["l"], buttons["r"]},
-		[]uint16{relX, relY, relWheel, relHWheel, relWheelHi, relHWheelHi}, dryRun)
-	if err != nil {
-		return nil, err
-	}
+func keyCodes() []uint16 {
 	codes := []uint16{buttons["up"], buttons["left"], buttons["right"], buttons["down"]}
 	for code := uint16(1); code <= 57; code++ {
 		codes = append(codes, code)
@@ -141,7 +141,19 @@ func newInput(dryRun bool) (*input, error) {
 			codes = append(codes, code)
 		}
 	}
-	keys, err := newDevice("Deck Remote Keyboard", 2, codes, nil, dryRun)
+	for _, keys := range shortcuts {
+		codes = append(codes, keys[:]...)
+	}
+	return codes
+}
+
+func newInput(dryRun bool) (*input, error) {
+	mouse, err := newDevice("Deck Remote Mouse", 1, []uint16{buttons["l"], buttons["r"]},
+		[]uint16{relX, relY, relWheel, relHWheel, relWheelHi, relHWheelHi}, dryRun)
+	if err != nil {
+		return nil, err
+	}
+	keys, err := newDevice("Deck Remote Keyboard", 2, keyCodes(), nil, dryRun)
 	if err != nil {
 		mouse.close()
 		return nil, err

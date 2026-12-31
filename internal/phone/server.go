@@ -204,6 +204,9 @@ func (s *Server) handle(c *client, msg []string) {
 		case (kind == "k" || kind == "v") && actionNames[kind+" "+arg] != "":
 			s.actions.say(actionNames[kind+" "+arg])
 			s.enqueue(kind, arg)
+		case kind == "x" && actionNames["x "+arg] != "":
+			s.actions.say(actionNames["x "+arg])
+			s.deck.Shortcut(arg)
 		case kind == "z":
 			if n, err := strconv.Atoi(arg); err == nil {
 				s.actions.add("zoomed", 1)

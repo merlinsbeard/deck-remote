@@ -19,6 +19,9 @@ var actionNames = map[string]string{
 	"b up": "arrow up", "b down": "arrow down", "b left": "arrow left", "b right": "arrow right",
 	"k playpause": "play/pause", "k next": "next", "k prev": "previous",
 	"v up": "volume up", "v down": "volume down", "v mute": "mute",
+	"x copy": "copy", "x paste": "paste", "x prevtab": "previous tab", "x nexttab": "next tab",
+	"x zoomin": "zoom in", "x zoomout": "zoom out", "x zoomreset": "zoom reset",
+	"x closetab": "close tab", "x closewindow": "close window",
 }
 
 type actionLog struct {

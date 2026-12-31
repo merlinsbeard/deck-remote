@@ -23,8 +23,9 @@ body {
   touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
 }
 button { font: inherit; color: inherit; border: 0; background: var(--key); touch-action: none; }
-button:active, button.down { background: var(--press); }
+button:active, button.down, .strip.down { background: var(--press); }
 :focus-visible { outline: 3px solid var(--lamp); outline-offset: -3px; }
+[aria-pressed=true]:focus-visible { outline-color: #22190a; }
 .zoomed, .zoomed * { touch-action: pinch-zoom !important; }
 svg { width: 30px; height: 30px; fill: currentColor; display: block; margin: auto; }
 
@@ -34,9 +35,12 @@ svg { width: 30px; height: 30px; fill: currentColor; display: block; margin: aut
   padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
            max(14px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
 }
-#touch { position: relative; display: grid; grid-template-rows: minmax(0, 1fr) 84px; gap: 3px; }
+#touch {
+  position: relative; display: grid; gap: 3px; container-type: size;
+  grid-template: minmax(0, 1fr) 44px 84px / minmax(0, 1fr) 44px;
+}
 #pad {
-  position: relative; overflow: hidden; background: var(--pad);
+  grid-area: 1 / 1 / 2 / 3; position: relative; overflow: hidden; background: var(--pad);
   border-radius: 26px 26px 4px 4px;
 }
 #glow {
@@ -46,19 +50,29 @@ svg { width: 30px; height: 30px; fill: currentColor; display: block; margin: aut
 }
 #pad.touched #glow { opacity: 1; transition: none; }
 #status {
-  position: absolute; left: 20px; top: 16px; display: flex; align-items: center; gap: 9px;
+  position: absolute; left: 20px; right: 192px; top: 16px; display: flex; align-items: center; gap: 9px;
   color: var(--dim); font-size: 15px; pointer-events: none;
 }
-#status::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: #64788b; }
+#status::before { content: ""; flex: none; width: 9px; height: 9px; border-radius: 50%; background: #64788b; }
 .online #status::before { background: var(--lamp); }
 #hint {
-  position: absolute; left: 20px; right: 20px; bottom: 18px; color: var(--dim);
+  position: absolute; left: 20px; right: 67px; bottom: 18px; color: var(--dim);
   font-size: 15px; pointer-events: none; transition: opacity .3s;
 }
 .used #hint { opacity: 0; }
 #tools { position: absolute; top: 8px; right: 8px; display: flex; gap: 6px; }
 #tools button { width: 54px; height: 48px; border-radius: 18px; }
 #tools svg { width: 26px; height: 26px; }
+.strip {
+  position: relative; display: flex; align-items: center; justify-content: space-between;
+  background: var(--key); color: var(--dim); border-radius: 4px; touch-action: none;
+}
+.strip svg { width: 20px; height: 20px; margin: 0; }
+#updown {
+  grid-area: 1 / 2 / 3 / 3; flex-direction: column; margin-top: 64px; padding: 10px 0;
+  box-shadow: 0 0 0 3px var(--shell);
+}
+#sideways { grid-area: 2 / 1; padding: 0 10px; }
 [aria-pressed=true] { background: var(--lamp); color: #22190a; }
 
 #typing { display: grid; gap: var(--gap); }
@@ -70,16 +84,27 @@ svg { width: 30px; height: 30px; fill: currentColor; display: block; margin: aut
 #keys { display: grid; grid-template-columns: 1.3fr 1.3fr repeat(4, 1fr); gap: 6px; }
 #keys button { height: 46px; border-radius: 14px; font-size: 16px; }
 #keys svg { width: 24px; height: 24px; }
-.typing #media, .typing #hint { display: none; }
+.typing #media, .typing #hint, .typing #sideways, .shortcuts #media { display: none; }
 .typing #remote { gap: 12px; }
 .typing #touch { grid-template-rows: minmax(0, 1fr) 54px; }
+.typing #updown { grid-row: 1; }
 #note { color: var(--dim); font-size: 15px; }
 
 #speed { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; padding: 0 8px; }
 #speed output { font-variant-numeric: tabular-nums; }
 #speed input { grid-column: 1 / -1; width: 100%; height: 44px; margin: 0; accent-color: var(--lamp); }
 
-#clicks { display: grid; grid-template-columns: 1fr 76px 1fr; gap: 3px; }
+#shortcuts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
+#shortcuts button {
+  display: flex; align-items: center; justify-content: center; height: 44px; padding: 0 4px;
+  border-radius: 14px; font-size: 15px; line-height: 1.2;
+}
+#shortcuts svg { width: 24px; height: 24px; margin: 0; }
+#shortcuts [data-hold] { position: relative; overflow: hidden; isolation: isolate; background: var(--key); }
+[data-hold]::before { content: ""; z-index: -1; }
+[data-hold].down::before { transform: scaleX(1); transition: transform .5s linear; }
+
+#clicks { grid-column: 1 / 3; display: grid; grid-template-columns: 1fr 76px 1fr; gap: 3px; }
 #clicks button { border-radius: 4px; }
 #clicks button:first-child { border-radius: 4px 4px 4px 26px; }
 #clicks button:last-child { border-radius: 4px 4px 26px 4px; }
@@ -89,10 +114,11 @@ svg { width: 30px; height: 30px; fill: currentColor; display: block; margin: aut
 .row { display: grid; grid-template-columns: 1fr 1.5fr 1fr; gap: var(--gap); }
 .row button { height: 66px; border-radius: 33px; }
 #mute { position: relative; overflow: hidden; font-variant-numeric: tabular-nums; }
-#level {
+#level, [data-hold]::before {
   position: absolute; inset: 0; transform-origin: left; transform: scaleX(0);
-  background: rgba(255,200,97,.3); transition: transform .15s;
+  background: rgba(255,200,97,.3);
 }
+#level { transition: transform .15s; }
 #mute span { position: relative; }
 .muted #level { background: rgba(163,182,200,.16); }
 
@@ -109,15 +135,32 @@ svg { width: 30px; height: 30px; fill: currentColor; display: block; margin: aut
 }
 #login button { height: 58px; border-radius: 29px; background: var(--lamp); color: #22190a; font-weight: 650; }
 
-@media (orientation: landscape) and (max-height: 560px) {
+@media (orientation: landscape) and (max-height: 560px) and (min-width: 480px) {
   #remote { grid-template: minmax(0, 1fr) / minmax(0, 1fr) minmax(220px, 32%); grid-auto-flow: column; }
   #side { align-content: center; }
   .typing #keys { grid-template-columns: repeat(3, 1fr); }
   .typing #keys button { height: 40px; }
-  #touch { grid-template-rows: minmax(0, 1fr) 64px; }
+  #touch { grid-template-rows: minmax(0, 1fr) 44px 64px; }
   #login { justify-content: flex-start; }
 }
-@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+@media (max-width: 479px) and (max-height: 540px) {
+  #hint, .speed #media { display: none; }
+}
+@media (max-width: 479px) and (max-height: 396px) {
+  #touch { grid-template-rows: minmax(0, 1fr) 44px; }
+  body:not(.typing) .strip { display: none; }
+}
+@media (max-width: 359px) {
+  #tools button { width: 48px; }
+  .speed #hint { display: none; }
+}
+@container (max-height: 180px) {
+  .typing #updown { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, ::before { transition: none !important; }
+  [data-hold].down::before { transition: transform 0s .5s !important; }
+}
 </style>
 </head>
 <body>
@@ -137,8 +180,11 @@ svg { width: 30px; height: 30px; fill: currentColor; display: block; margin: aut
     </div>
     <div id="tools">
       <button id="speedbtn" aria-pressed="false" aria-label="Pointer speed"><svg viewBox="0 0 24 24"><path d="M3 6h9.2a3 3 0 0 1 5.6 0H21v2h-3.2a3 3 0 0 1-5.6 0H3zM3 16h3.2a3 3 0 0 1 5.6 0H21v2h-9.2a3 3 0 0 1-5.6 0H3z"/></svg></button>
+      <button id="shortcutsbtn" aria-pressed="false" aria-label="Shortcuts"><svg viewBox="0 0 24 24"><path d="M4 4h4v4H4zM10 4h4v4h-4zM16 4h4v4h-4zM4 10h4v4H4zM10 10h4v4h-4zM16 10h4v4h-4zM4 16h4v4H4zM10 16h4v4h-4zM16 16h4v4h-4z"/></svg></button>
       <button id="typebtn" aria-pressed="false" aria-label="Keyboard"><svg viewBox="0 0 24 24"><path fill-rule="evenodd" d="M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM5 8v2h2V8zM9 8v2h2V8zM13 8v2h2V8zM17 8v2h2V8zM5 11.5v2h2v-2zM9 11.5v2h2v-2zM13 11.5v2h2v-2zM17 11.5v2h2v-2zM7.5 15v2h9v-2z"/></svg></button>
     </div>
+    <div id="updown" class="strip" aria-label="Scroll up and down"><svg viewBox="0 0 24 24"><path d="M6 15h12l-6-8z"/></svg><svg viewBox="0 0 24 24"><path d="M6 9h12l-6 8z"/></svg></div>
+    <div id="sideways" class="strip" aria-label="Scroll sideways"><svg viewBox="0 0 24 24"><path d="M15 6v12l-8-6z"/></svg><svg viewBox="0 0 24 24"><path d="M9 6v12l8-6z"/></svg></div>
     <div id="clicks">
       <button data-button="l">Left</button>
       <button data-button="esc" aria-label="Escape">Esc</button>
@@ -162,6 +208,17 @@ svg { width: 30px; height: 30px; fill: currentColor; display: block; margin: aut
       <button data-button="right" aria-label="Arrow right"><svg viewBox="0 0 24 24"><path d="M9 6v12l8-6z"/></svg></button>
     </div>
   </section>
+  <section id="shortcuts" hidden>
+    <button data-send="x closewindow" data-hold>Close window</button>
+    <button data-send="x copy">Copy</button>
+    <button data-send="x paste">Paste</button>
+    <button data-send="x closetab" data-hold>Close tab</button>
+    <button data-send="x prevtab" aria-label="Previous tab"><svg viewBox="0 0 24 24"><path d="M15 6v12l-8-6z"/></svg>Tab</button>
+    <button data-send="x nexttab" aria-label="Next tab">Tab<svg viewBox="0 0 24 24"><path d="M9 6v12l8-6z"/></svg></button>
+    <button data-send="x zoomout" aria-label="Zoom out"><svg viewBox="0 0 24 24"><path fill-rule="evenodd" d="M10 2.5a7.5 7.5 0 1 0 4.6 13.4l4.9 4.9 1.7-1.7-4.9-4.9A7.5 7.5 0 0 0 10 2.5zm0 2.4a5.1 5.1 0 1 1 0 10.2 5.1 5.1 0 0 1 0-10.2zM7 9h6v2H7z"/></svg></button>
+    <button data-send="x zoomreset" aria-label="Reset zoom to 100%"><svg viewBox="0 0 24 24"><path d="M5 7.5h14v2.6H5zM5 13.9h14v2.6H5z"/></svg></button>
+    <button data-send="x zoomin" aria-label="Zoom in"><svg viewBox="0 0 24 24"><path fill-rule="evenodd" d="M10 2.5a7.5 7.5 0 1 0 4.6 13.4l4.9 4.9 1.7-1.7-4.9-4.9A7.5 7.5 0 0 0 10 2.5zm0 2.4a5.1 5.1 0 1 1 0 10.2 5.1 5.1 0 0 1 0-10.2zM9 7h2v2h2v2h-2v2H9v-2H7V9h2z"/></svg></button>
+  </section>
   <section id="media">
     <div class="row">
       <button data-send="k prev" aria-label="Previous"><svg viewBox="0 0 24 24"><path d="M5 5h2.6v14H5zM20 5v14L9 12z"/></svg></button>
@@ -180,6 +237,7 @@ svg { width: 30px; height: 30px; fill: currentColor; display: block; margin: aut
 <script>
 const POINTER = 1.6;
 const SCROLL = 1;
+const WHEEL = [-4 * SCROLL, 4 * SCROLL];
 const ZOOM = 0.14;
 const $ = id => document.getElementById(id);
 const store = {
@@ -278,15 +336,16 @@ field.addEventListener("keydown", e => {
 resetField();
 
 function panel(name) {
-  for (const [id, button] of [["typing", "typebtn"], ["speed", "speedbtn"]]) {
+  for (const [id, button] of [["typing", "typebtn"], ["speed", "speedbtn"], ["shortcuts", "shortcutsbtn"]]) {
     $(id).hidden = id !== name;
     $(button).setAttribute("aria-pressed", id === name);
+    document.body.classList.toggle(id, id === name);
   }
-  document.body.classList.toggle("typing", name === "typing");
   if (name === "typing") field.focus({ preventScroll: true }); else { field.blur(); resetField(); $("note").hidden = true; }
 }
 $("typebtn").onclick = () => panel($("typing").hidden ? "typing" : "");
 $("speedbtn").onclick = () => panel($("speed").hidden ? "speed" : "");
+$("shortcutsbtn").onclick = () => panel($("shortcuts").hidden ? "shortcuts" : "");
 field.addEventListener("blur", () => setTimeout(() => {
   if (!$("typing").hidden && !document.hidden && document.activeElement !== field) panel("");
 }, 250));
@@ -319,6 +378,7 @@ const noTap = el => el.addEventListener("touchstart", e => { if (!zoomedIn()) e.
 
 const pad = $("pad"), fingers = new Map();
 noTap(pad);
+pad.addEventListener("click", () => {});
 let most = 0, travel = 0, began = 0, scrolling = false;
 let move = [0, 0], wheel = [0, 0], frame = 0, speed = 0, lastTime = 0;
 let gesture = "", start = null, last2 = null, zoomed = 0;
@@ -337,7 +397,7 @@ function twoFingers() {
     else return;
   }
   if (gesture === "scroll") {
-    wheel[0] -= (now.x - last2.x) * 4 * SCROLL; wheel[1] += (now.y - last2.y) * 4 * SCROLL;
+    wheel[0] += (now.x - last2.x) * WHEEL[0]; wheel[1] += (now.y - last2.y) * WHEEL[1];
   } else {
     zoomed += Math.log(now.gap / last2.gap);
     const steps = Math.trunc(zoomed / ZOOM);
@@ -403,16 +463,42 @@ function pressable(el, down, up) {
     if (finger !== null) return;
     finger = e.pointerId;
     try { el.setPointerCapture(finger); } catch {}
-    el.classList.add("down"); buzz(); down();
+    el.classList.add("down"); buzz(); down(e);
   });
   el.addEventListener("pointerup", end);
   el.addEventListener("pointercancel", end);
-  el.addEventListener("click", e => { if (!e.detail && !e.pointerType) { down(); up(); } });
+  el.addEventListener("click", e => { if (!e.detail && !e.pointerType) { down(e); up(); } });
+}
+for (const [id, axis, coordinate] of [["updown", 1, "clientY"], ["sideways", 0, "clientX"]]) {
+  let finger = null, last = 0, sliding = false, turned = 0;
+  pressable($(id), e => { finger = e.pointerId; last = e[coordinate]; sliding = false; turned = 0; }, () => { finger = null; });
+  $(id).addEventListener("pointermove", e => {
+    if (e.pointerId !== finger) return;
+    const slid = e[coordinate] - last;
+    if (!sliding && Math.abs(slid) < 5) return;
+    sliding = true; last = e[coordinate];
+    wheel[axis] += slid * WHEEL[axis]; turned += slid * WHEEL[axis];
+    if (Math.abs(turned) >= 120) { turned %= 120; buzz(); }
+    frame ||= requestAnimationFrame(flush);
+  });
 }
 document.querySelectorAll("[data-button]").forEach(el =>
   pressable(el, () => { send(`b ${el.dataset.button} 1`); freshField(); }, () => send(`b ${el.dataset.button} 0`)));
 document.querySelectorAll("[data-send]").forEach(el => {
   let timer = 0;
+  if ("hold" in el.dataset) {
+    pressable(el, () => {
+      timer = setTimeout(() => { if (online && !$("shortcuts").hidden) { send(el.dataset.send); buzz(); } }, 500);
+    }, () => clearTimeout(timer));
+    el.addEventListener("pointermove", e => {
+      const box = el.getBoundingClientRect();
+      if (e.clientX >= box.left && e.clientX <= box.right && e.clientY >= box.top && e.clientY <= box.bottom) return;
+      clearTimeout(timer); el.classList.remove("down");
+    });
+    el.addEventListener("click", e => { if (!e.detail && !e.pointerType) send(el.dataset.send); });
+    el.addEventListener("keydown", e => { if (e.repeat) e.preventDefault(); });
+    return;
+  }
   pressable(el, () => {
     send(el.dataset.send);
     if ("repeat" in el.dataset) timer = setTimeout(function again() {

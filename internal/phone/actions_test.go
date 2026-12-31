@@ -114,11 +114,23 @@ func TestEachMessageHasItsLine(t *testing.T) {
 		"m 1 0": "moved the cursor", "s 0 120": "scrolled", "z -1": "zoomed",
 		"k playpause": "play/pause", "k next": "next", "k prev": "previous",
 		"v up": "volume up", "v down": "volume down", "v mute": "mute",
-		"b l 0": "", "c x": "", "b x 1": "", "k x": "", "v x": "", "z x": "", "m 1 x": "", "x 1 2": "", "hello": "",
+		"x copy": "copy", "x paste": "paste", "x prevtab": "previous tab", "x nexttab": "next tab",
+		"x zoomin": "zoom in", "x zoomout": "zoom out", "x zoomreset": "zoom reset",
+		"x closetab": "close tab", "x closewindow": "close window",
+		"b l 0": "", "c x": "", "b x 1": "", "k x": "", "v x": "", "x x": "", "z x": "", "m 1 x": "", "x 1 2": "", "hello": "",
 	} {
 		if got := strings.Join(logged(t, message), ", "); got != want {
 			t.Errorf("%q logged %q, want %q", message, got, want)
 		}
+	}
+}
+
+func TestTheNextMessageWaitsForAShortcut(t *testing.T) {
+	s := serverWithoutWorkers(t, io.Discard)
+	start := time.Now()
+	s.handle(&client{held: map[string]bool{}}, []string{"x", "copy"})
+	if took := time.Since(start); took < 10*time.Millisecond {
+		t.Errorf("handle returned after %v, so the next message can overtake the shortcut", took)
 	}
 }
 

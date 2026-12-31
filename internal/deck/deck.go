@@ -1,7 +1,6 @@
 package deck
 
 type Deck struct {
-	in     *input
 	smooth *smoother
 	media  *media
 }
@@ -11,7 +10,7 @@ func Open(dryRun bool) (*Deck, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Deck{in: in, smooth: newSmoother(in), media: &media{in: in}}, nil
+	return &Deck{smooth: newSmoother(in), media: &media{in: in}}, nil
 }
 
 func IsButton(name string) bool { return buttons[name] != 0 }
@@ -20,6 +19,7 @@ func (d *Deck) Move(dx, dy int32)              { d.smooth.move(dx, dy) }
 func (d *Deck) Scroll(dx, dy int32)            { d.smooth.scroll(dx, dy) }
 func (d *Deck) Zoom(steps int32)               { d.smooth.zoom(steps) }
 func (d *Deck) Button(which string, down bool) { d.smooth.button(which, down) }
+func (d *Deck) Shortcut(name string)           { d.smooth.shortcut(name) }
 func (d *Deck) Type(text string)               { d.smooth.typeText(text) }
 func (d *Deck) Media(action string)            { d.media.press(action) }
 func (d *Deck) Volume(action string)           { d.media.volume(action) }
@@ -31,4 +31,4 @@ func (d *Deck) ReleaseAll() {
 	}
 }
 
-func (d *Deck) Close() { d.in.close() }
+func (d *Deck) Close() { d.smooth.close() }
