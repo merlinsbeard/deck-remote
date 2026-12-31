@@ -54,6 +54,29 @@ func (s *smoother) button(which string, down bool) {
 	s.in.button(which, down)
 }
 
+func (s *smoother) shortcut(name string) {
+	keys, known := shortcuts[name]
+	if !known {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.endZoom()
+	s.play(1)
+	s.in.key(keys[0], true)
+	s.in.key(keys[1], true)
+	time.Sleep(keyTime)
+	s.in.key(keys[1], false)
+	s.in.key(keys[0], false)
+	time.Sleep(ctrlSettle)
+}
+
+func (s *smoother) close() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.in.close()
+}
+
 func (s *smoother) zoom(steps int32) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

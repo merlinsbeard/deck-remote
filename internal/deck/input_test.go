@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"os"
 	"os/exec"
+	"slices"
 	"testing"
 )
 
@@ -43,6 +44,17 @@ func TestOnlyKnownNamesAreButtons(t *testing.T) {
 	for name, want := range map[string]bool{"l": true, "backspace": true, "x": false, "": false} {
 		if got := IsButton(name); got != want {
 			t.Errorf("IsButton(%q) is %v, want %v", name, got, want)
+		}
+	}
+}
+
+func TestEveryShortcutKeyIsRegistered(t *testing.T) {
+	registered := keyCodes()
+	for name, keys := range shortcuts {
+		for _, code := range keys {
+			if !slices.Contains(registered, code) {
+				t.Errorf("%s needs key %d, which the keyboard doesn't register", name, code)
+			}
 		}
 	}
 }

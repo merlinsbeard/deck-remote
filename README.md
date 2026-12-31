@@ -10,9 +10,11 @@ Use your phone's browser as a touchpad, keyboard and media remote for a Steam De
 | Drag | Move the cursor |
 | Tap / two-finger tap | Left click / right click |
 | Two-finger slide | Scroll |
+| Slide on the strip right of the pad / under it | Scroll up and down / sideways, with one thumb |
 | Pinch | Zoom (Ctrl + scroll) |
 | Left, Right, Esc buttons | Held for as long as you press them, so Left + drag works |
 | Keyboard button | Type live with the phone's own keyboard |
+| Shortcuts button | Copy, paste, switch tabs and zoom. Hold Close tab or Close window for half a second |
 | Media and volume buttons | Control the active player, volume and mute |
 
 > [!WARNING]
